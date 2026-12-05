@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { OpportunityService } from "../../opportunities/services/opportunityService.js";
 
+import { runTool } from "./toolErrors.js";
+
 /**
  * Register the save_opportunity MCP tool.
  *
@@ -128,76 +130,77 @@ export function registerSaveOpportunityTool(server: McpServer): void {
      * The MCP SDK validates the input against the Zod schema
      * before this handler executes.
      */
-    async ({ url, agentId, agentName }) => {
-      /**
-       * Pass the validated input directly to the application
-       * service.
-       *
-       * The service is responsible for:
-       *
-       * - generating an agentId when agentName is provided
-       * - resolving the opportunity through the Provider Manager
-       * - ensuring the lightweight opportunity record exists
-       * - creating the Agent → Opportunity relationship
-       * - detecting duplicate saves
-       */
-      const result = await opportunityService.saveOpportunity({
-        url,
-        agentId,
-        agentName,
-      });
+    async ({ url, agentId, agentName }) =>
+      runTool("save_opportunity", async () => {
+        /**
+         * Pass the validated input directly to the application
+         * service.
+         *
+         * The service is responsible for:
+         *
+         * - generating an agentId when agentName is provided
+         * - resolving the opportunity through the Provider Manager
+         * - ensuring the lightweight opportunity record exists
+         * - creating the Agent → Opportunity relationship
+         * - detecting duplicate saves
+         */
+        const result = await opportunityService.saveOpportunity({
+          url,
+          agentId,
+          agentName,
+        });
 
-      /**
-       * If no registered provider can retrieve the opportunity,
-       * nothing is persisted.
-       *
-       * Return a clear MCP response explaining what happened.
-       */
-      if (result === null) {
+        /**
+         * If no registered provider can retrieve the opportunity,
+         * nothing is persisted.
+         *
+         * Return a clear MCP response explaining what happened.
+         */
+        if (result === null) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Route could not save an opportunity from this URL: ${url}`,
+              },
+            ],
+          };
+        }
+
+        /**
+         * Return the saved state as structured JSON.
+         *
+         * The response contains:
+         *
+         * - agentId
+         * - opportunityId
+         * - URL
+         * - savedAt
+         * - alreadySaved
+         *
+         * The complete opportunity is intentionally NOT returned here.
+         *
+         * If the agent needs the opportunity details, it can use
+         * get_opportunity with the returned URL.
+         */
         return {
           content: [
             {
               type: "text",
-              text: `Route could not save an opportunity from this URL: ${url}`,
+              text: JSON.stringify(
+                {
+                  agentId: result.agentId,
+                  opportunityId: result.savedOpportunity.opportunityId,
+                  url: result.savedOpportunity.url,
+                  savedAt: result.savedOpportunity.savedAt,
+                  alreadySaved: result.alreadySaved,
+                },
+                null,
+                2,
+              ),
             },
           ],
         };
-      }
-
-      /**
-       * Return the saved state as structured JSON.
-       *
-       * The response contains:
-       *
-       * - agentId
-       * - opportunityId
-       * - URL
-       * - savedAt
-       * - alreadySaved
-       *
-       * The complete opportunity is intentionally NOT returned here.
-       *
-       * If the agent needs the opportunity details, it can use
-       * get_opportunity with the returned URL.
-       */
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              {
-                agentId: result.agentId,
-                opportunityId: result.savedOpportunity.opportunityId,
-                url: result.savedOpportunity.url,
-                savedAt: result.savedOpportunity.savedAt,
-                alreadySaved: result.alreadySaved,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
-    },
+      }),
   );
 }

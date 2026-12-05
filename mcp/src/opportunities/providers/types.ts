@@ -1,3 +1,5 @@
+import { OPPORTUNITY_TYPES } from "../types.js";
+
 import type { Opportunity, OpportunityType } from "../types.js";
 
 import type { OpportunityPreparationContext } from "../preparation/types.js";
@@ -9,7 +11,18 @@ import type { OpportunityPreparationContext } from "../preparation/types.js";
  * declare the specific opportunity types they support through
  * `supportedTypes`.
  */
-export type OpportunitySearchType = OpportunityType | "all";
+export const OPPORTUNITY_SEARCH_TYPES = [...OPPORTUNITY_TYPES, "all"] as const;
+
+export type OpportunitySearchType = (typeof OPPORTUNITY_SEARCH_TYPES)[number];
+
+/**
+ * How many opportunities each source returns when the caller does not
+ * ask for a specific number.
+ *
+ * The Search Service and every provider read this one value, so the
+ * default cannot drift between them.
+ */
+export const DEFAULT_PROVIDER_LIMIT = 10;
 
 /**
  * Parameters accepted by an opportunity provider during a search.
@@ -41,6 +54,32 @@ export interface OpportunitySearchParams {
    * The provider decides how this maps to its source's own data model.
    */
   remote?: boolean;
+
+  /**
+   * Optional location the caller can work from, such as a country
+   * or region ("Nigeria", "Africa", "Canada").
+   *
+   * Providers use it to leave out opportunities that are clearly
+   * restricted to somewhere else. Opportunities with no stated
+   * location, or that are open worldwide, are always kept so that
+   * missing data never hides a possible match.
+   *
+   * Providers whose source has no location restriction (for example
+   * online hackathons) simply ignore it.
+   */
+  location?: string;
+
+  /**
+   * When true, the keyword is also matched against the full
+   * description text, not just the title, company and tags.
+   *
+   * Defaults to false. Descriptions are long and often mention
+   * unrelated technologies, so matching on them returns many jobs
+   * that merely mention the keyword in passing.
+   *
+   * Providers that only match on their own short fields may ignore it.
+   */
+  searchDescription?: boolean;
 
   /**
    * Maximum number of opportunities the provider should return

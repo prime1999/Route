@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { OPPORTUNITY_TYPES } from "../types.js";
+
 /**
  * Schema for an important preparation-related date.
  */
@@ -80,7 +82,7 @@ export const opportunityPreparationContextSchema = z.object({
   opportunity: z.object({
     id: z.string(),
     title: z.string(),
-    type: z.enum(["job", "hackathon"]),
+    type: z.enum(OPPORTUNITY_TYPES),
     organization: z.string(),
     description: z.string(),
     url: z.url(),

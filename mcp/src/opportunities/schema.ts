@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { OPPORTUNITY_TYPES } from "./types.js";
+
 /**
  * Route Opportunity Validation Schemas
  * ====================================
@@ -15,9 +17,10 @@ import { z } from "zod";
 /**
  * Supported opportunity categories.
  *
- * This schema mirrors the OpportunityType TypeScript union.
+ * This schema is built from the shared OPPORTUNITY_TYPES list, so it
+ * always matches the OpportunityType TypeScript union.
  */
-export const OpportunityTypeSchema = z.enum(["job", "hackathon"]);
+export const OpportunityTypeSchema = z.enum(OPPORTUNITY_TYPES);
 
 /**
  * Runtime validation schema for Route opportunities.

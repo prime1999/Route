@@ -2,14 +2,21 @@ import type { Opportunity } from "../types.js";
 
 import type { OpportunityPreparationContext } from "../preparation/types.js";
 
+import { randomUUID } from "node:crypto";
+
+import { safeErrorMessage } from "../error.js";
+
 import type {
   OpportunityProvider,
+  OpportunityProviderResult,
   OpportunitySearchParams,
   OpportunitySearchType,
 } from "./types.js";
 
 import { RemoteOkProvider } from "./remoteOk.js";
 import { DevpostProvider } from "./devpost.js";
+
+import { GrantsGovProvider } from "./grantsGov.js";
 
 /**
  * Provider-specific continuation state.
@@ -44,6 +51,49 @@ export interface OpportunityProviderManagerResult {
    * Continuation state returned by each provider.
    */
   cursors: ProviderCursors;
+
+  /**
+   * Providers that could not be searched this time.
+   *
+   * A failing provider never fails the whole search. Results from
+   * the other providers are still returned.
+   */
+  failures: ProviderFailure[];
+}
+
+/**
+ * One provider that failed during a search.
+ */
+export interface ProviderFailure {
+  provider: string;
+  message: string;
+}
+
+/**
+ * Turn anything thrown by a provider into a short message for the
+ * caller.
+ *
+ * Only errors Route marked as safe (UpstreamError) are shown. For
+ * anything else the caller sees a generic message, and the full error
+ * is written to the server log.
+ */
+function describeFailure(providerName: string, error: unknown): string {
+  const safeMessage = safeErrorMessage(error);
+
+  if (safeMessage) {
+    console.warn(`[route] provider "${providerName}" failed: ${safeMessage}`);
+
+    return safeMessage;
+  }
+
+  const reference = randomUUID().slice(0, 8);
+
+  console.error(
+    `[route] provider "${providerName}" failed unexpectedly (reference ${reference}):`,
+    error,
+  );
+
+  return `Unexpected error (reference: ${reference}). The details were logged on the server.`;
 }
 
 /**
@@ -86,6 +136,7 @@ export class OpportunityProviderManager {
     this.providers = providers ?? [
       new RemoteOkProvider(),
       new DevpostProvider(),
+      new GrantsGovProvider(),
     ];
   }
 
@@ -179,6 +230,7 @@ export class OpportunityProviderManager {
       return {
         opportunities: [],
         cursors: {},
+        failures: [],
       };
     }
 
@@ -186,51 +238,75 @@ export class OpportunityProviderManager {
      * Search all selected providers concurrently.
      *
      * Each provider receives only its own continuation cursor.
+     *
+     * A provider that throws (network error, outage, unexpected
+     * response) is recorded as a failure instead of rejecting the
+     * whole search, so one broken source cannot hide results from
+     * the others.
      */
-    const providerResults = await Promise.all(
-      selectedProviders.map(async (provider) => {
-        const result = await provider.search({
-          ...params,
-
-          /**
-           * Override the generic cursor with the cursor belonging
-           * specifically to this provider.
-           */
-          cursor: providerCursors[provider.name],
-        });
-
-        return {
+    const outcomes = await Promise.all(
+      selectedProviders.map(
+        async (
           provider,
-          result,
-        };
-      }),
+        ): Promise<
+          | { provider: OpportunityProvider; result: OpportunityProviderResult }
+          | { provider: OpportunityProvider; error: unknown }
+        > => {
+          try {
+            const result = await provider.search({
+              ...params,
+
+              /**
+               * Override the generic cursor with the cursor belonging
+               * specifically to this provider.
+               */
+              cursor: providerCursors[provider.name],
+            });
+
+            return { provider, result };
+          } catch (error) {
+            return { provider, error };
+          }
+        },
+      ),
     );
 
     /**
-     * Combine all provider results into one collection.
+     * Combine the successful provider results into one collection.
      *
      * The manager intentionally does not apply the final
      * Route-level limit here.
-     */
-    const opportunities = providerResults.flatMap(
-      ({ result }) => result.opportunities,
-    );
-
-    /**
-     * Preserve each provider's continuation state.
      *
-     * The Search Service will later turn this internal
-     * structure into one opaque Route cursor.
+     * Each provider's continuation state is preserved so the Search
+     * Service can turn it into one opaque Route cursor. A provider
+     * that failed keeps the cursor it was given, so asking for the
+     * same page again retries it.
      */
+    const opportunities: Opportunity[] = [];
+
     const cursors: ProviderCursors = {};
 
-    for (const { provider, result } of providerResults) {
-      cursors[provider.name] = result.nextCursor;
+    const failures: ProviderFailure[] = [];
+
+    for (const outcome of outcomes) {
+      if ("result" in outcome) {
+        opportunities.push(...outcome.result.opportunities);
+
+        cursors[outcome.provider.name] = outcome.result.nextCursor;
+      } else {
+        failures.push({
+          provider: outcome.provider.name,
+          message: describeFailure(outcome.provider.name, outcome.error),
+        });
+
+        cursors[outcome.provider.name] = providerCursors[outcome.provider.name];
+      }
     }
 
     return {
       opportunities,
       cursors,
+      failures,
     };
   }
 

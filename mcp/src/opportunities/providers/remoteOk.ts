@@ -8,6 +8,14 @@ import type {
   OpportunitySearchParams,
 } from "./types.js";
 
+import { DEFAULT_PROVIDER_LIMIT } from "./types.js";
+
+import { fetchWithTimeout, readJsonBody, readTextBody } from "./http.js";
+
+import { UpstreamError } from "../error.js";
+
+import { TtlCache } from "./cache.js";
+
 /**
  * Remote OK's public API endpoint.
  *
@@ -30,10 +38,15 @@ const REMOTE_OK_API = "https://remoteok.com/api";
 const CURSOR_PREFIX = "remoteok:";
 
 /**
- * Default number of matching opportunities to return
- * when the caller does not provide a limit.
+ * How long a downloaded feed is used before fetching a new one.
  */
-const DEFAULT_LIMIT = 10;
+const FEED_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * How much older a copy may be when a refresh fails and it is used
+ * anyway.
+ */
+const FEED_STALE_ON_ERROR_MS = 60 * 60 * 1000;
 
 /**
  * Remote OK opportunity provider.
@@ -62,6 +75,16 @@ export class RemoteOkProvider implements OpportunityProvider {
    * Remote OK currently provides jobs only.
    */
   readonly supportedTypes = ["job"] as const;
+
+  /**
+   * The Remote OK feed, kept for a few minutes. See search().
+   */
+  private readonly feedCache = new TtlCache<unknown>({
+    name: "Remote OK feed",
+    ttlMs: FEED_CACHE_TTL_MS,
+    staleOnErrorMs: FEED_STALE_ON_ERROR_MS,
+    maxEntries: 1,
+  });
 
   /**
    * Determines whether a URL belongs to Remote OK and represents
@@ -134,7 +157,7 @@ export class RemoteOkProvider implements OpportunityProvider {
      * Determine how many matching opportunities we should
      * return for this provider.
      */
-    const limit = params.limit ?? DEFAULT_LIMIT;
+    const limit = params.limit ?? DEFAULT_PROVIDER_LIMIT;
 
     /**
      * Decode our provider-specific position cursor.
@@ -145,33 +168,19 @@ export class RemoteOkProvider implements OpportunityProvider {
     const startPosition = this.decodeCursor(params.cursor);
 
     /**
-     * Fetch the complete Remote OK feed.
+     * Get the complete Remote OK feed.
      *
      * Remote OK does not currently provide a reliable
      * pagination mechanism that we can use here, so the
      * provider works from the available feed and performs
      * Route's filtering/pagination locally.
-     */
-    const response = await fetch(REMOTE_OK_API);
-
-    /**
-     * Stop immediately when Remote OK responds with an
-     * unsuccessful HTTP status.
-     */
-    if (!response.ok) {
-      throw new Error(
-        `Remote OK request failed: ${response.status} ${response.statusText}`,
-      );
-    }
-
-    /**
-     * Remote OK returns a mixed JSON array.
      *
-     * The feed contains job objects as well as metadata
-     * entries, so we intentionally keep the value as
-     * unknown until we validate the structure we need.
+     * The feed is cached for a few minutes. Every search used to
+     * download all of it, which is slow and can trigger Remote OK's
+     * rate limiting. If a refresh fails, the last good copy (up to an
+     * hour old) is used instead of returning nothing.
      */
-    const data: unknown = await response.json();
+    const data = await this.feedCache.get("feed", () => this.fetchFeed());
 
     /**
      * Convert only valid Remote OK job records into
@@ -304,7 +313,7 @@ export class RemoteOkProvider implements OpportunityProvider {
      * getByUrl() is different: we already know the exact job URL,
      * so we retrieve the individual HTML page instead.
      */
-    const response = await fetch(parsedUrl.toString(), {
+    const response = await fetchWithTimeout(parsedUrl.toString(), {
       headers: {
         "User-Agent": "Route Opportunity MCP Server",
       },
@@ -334,7 +343,7 @@ export class RemoteOkProvider implements OpportunityProvider {
      * extracting the structured JobPosting information embedded
      * inside the page.
      */
-    const html = await response.text();
+    const html = await readTextBody(response, "Remote OK");
 
     /**
      * -------------------------------------------------------------
@@ -758,6 +767,18 @@ export class RemoteOkProvider implements OpportunityProvider {
     }
 
     /**
+     * Location filter.
+     *
+     * Remote OK jobs are all remote, but many are still restricted
+     * to candidates in certain places. When the caller says where
+     * they can work from, drop jobs that are clearly restricted
+     * elsewhere.
+     */
+    if (params.location && !this.matchesLocation(job, params.location)) {
+      return false;
+    }
+
+    /**
      * If there is no keyword, the job already satisfies
      * the remaining search criteria.
      */
@@ -771,15 +792,22 @@ export class RemoteOkProvider implements OpportunityProvider {
     const keyword = params.keyword.toLowerCase();
 
     /**
-     * These are the fields we currently consider useful
-     * for keyword matching.
+     * By default the keyword is matched against the short,
+     * descriptive fields only: the job title, the company and
+     * the tags.
+     *
+     * The full description is left out because it is long and
+     * often mentions unrelated technologies. For example, a Rust
+     * architect post that lists "TypeScript SDK development" as a
+     * nice-to-have used to match the keyword "typescript".
+     *
+     * Callers can opt back in with `searchDescription: true`.
      */
-    const searchableFields = [
-      job.position,
-      job.company,
-      job.description,
-      job.tags,
-    ];
+    const searchableFields: unknown[] = [job.position, job.company, job.tags];
+
+    if (params.searchDescription === true) {
+      searchableFields.push(job.description);
+    }
 
     /**
      * Convert searchable values into strings and check
@@ -798,6 +826,80 @@ export class RemoteOkProvider implements OpportunityProvider {
 
       return false;
     });
+  }
+
+  /**
+   * Download the complete Remote OK feed.
+   *
+   * Remote OK returns a mixed JSON array. The feed contains job
+   * objects as well as metadata entries, so the value stays unknown
+   * until the structure we need has been validated.
+   */
+  private async fetchFeed(): Promise<unknown> {
+    const response = await fetchWithTimeout(REMOTE_OK_API);
+
+    /**
+     * Stop immediately when Remote OK responds with an
+     * unsuccessful HTTP status.
+     */
+    if (!response.ok) {
+      throw new UpstreamError(
+        `Remote OK request failed: ${response.status} ${response.statusText}`,
+      );
+    }
+
+    return readJsonBody(response, "Remote OK");
+  }
+
+  /**
+   * Decide whether a job's stated location allows the caller's
+   * location.
+   *
+   * A job is kept when:
+   *
+   * 1. it has no stated location (unknown is never excluded),
+   * 2. it is open worldwide / anywhere, or
+   * 3. its location text mentions the caller's location.
+   *
+   * Matching is a case-insensitive text match. It does not know that
+   * "Africa" includes "Nigeria", so region-to-country matching is
+   * left for a later step.
+   */
+  private matchesLocation(
+    job: Record<string, unknown>,
+    callerLocation: string,
+  ): boolean {
+    const jobLocation = this.normalizeLocation(job.location);
+
+    if (!jobLocation) {
+      return true;
+    }
+
+    const normalizedJobLocation = jobLocation.toLowerCase();
+
+    const openEverywhere = ["worldwide", "anywhere", "global", "international"];
+
+    if (openEverywhere.some((term) => normalizedJobLocation.includes(term))) {
+      return true;
+    }
+
+    return normalizedJobLocation.includes(callerLocation.trim().toLowerCase());
+  }
+
+  /**
+   * Clean up Remote OK's raw `location` value.
+   *
+   * Returns the trimmed string when Remote OK supplied a real
+   * value, or undefined when it is missing, not a string, or blank.
+   */
+  private normalizeLocation(value: unknown): string | undefined {
+    if (typeof value !== "string") {
+      return undefined;
+    }
+
+    const trimmed = value.trim();
+
+    return trimmed.length > 0 ? trimmed : undefined;
   }
 
   /**
@@ -866,6 +968,20 @@ export class RemoteOkProvider implements OpportunityProvider {
        * boundary instead of depending on the raw API shape.
        */
       remote: true,
+
+      /**
+       * Where the employer says candidates must be based.
+       *
+       * Remote OK's feed includes a `location` string such as
+       * "Worldwide" or a city/country. Route previously dropped it,
+       * which meant callers could not tell whether a "remote" job
+       * was actually open to them.
+       *
+       * Empty or missing values stay undefined rather than becoming
+       * an empty string, so "unknown" is never confused with a real
+       * location.
+       */
+      location: this.normalizeLocation(job.location),
 
       /**
        * Provider-specific metadata.

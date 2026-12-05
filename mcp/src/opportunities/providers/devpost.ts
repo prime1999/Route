@@ -31,6 +31,12 @@ import type {
   OpportunitySearchParams,
 } from "./types.js";
 
+import { DEFAULT_PROVIDER_LIMIT } from "./types.js";
+
+import { fetchWithTimeout, readJsonBody, readTextBody } from "./http.js";
+
+import { UpstreamError } from "../error.js";
+
 /** Devpost's public hackathon discovery endpoint. */
 const DEVPOST_API_URL = "https://devpost.com/api/hackathons";
 
@@ -1108,44 +1114,93 @@ export class DevpostProvider implements OpportunityProvider {
   async search(
     params: OpportunitySearchParams,
   ): Promise<OpportunityProviderResult> {
-    const requestedLimit = params.limit ?? DEFAULT_PAGE_SIZE;
-    const limit = Math.max(1, Math.min(requestedLimit, DEFAULT_PAGE_SIZE));
+    /**
+     * Devpost's API returns 9 hackathons per page, but the caller can
+     * ask for any number. More pages are fetched until enough
+     * matching hackathons are found.
+     */
+    const limit = Math.max(
+      1,
+      Math.floor(params.limit ?? DEFAULT_PROVIDER_LIMIT),
+    );
 
-    const offset = parseCursor(params.cursor);
     const opportunities: Opportunity[] = [];
 
-    let currentOffset = offset;
+    /**
+     * Position, in Devpost's own ordering, of the next hackathon that
+     * has not been looked at yet. This is what the cursor stores.
+     */
+    let nextOffset = parseCursor(params.cursor);
+
     let pagesFetched = 0;
+
+    /**
+     * True once Devpost has no more hackathons to give.
+     */
+    let exhausted = false;
 
     while (
       opportunities.length < limit &&
       pagesFetched < MAX_PAGES_PER_SEARCH
     ) {
-      const page = Math.floor(currentOffset / DEFAULT_PAGE_SIZE) + 1;
-      const response = await fetch(`${DEVPOST_API_URL}?page=${page}`);
+      const page = Math.floor(nextOffset / DEFAULT_PAGE_SIZE) + 1;
+
+      const pageStart = (page - 1) * DEFAULT_PAGE_SIZE;
+
+      const response = await fetchWithTimeout(
+        `${DEVPOST_API_URL}?page=${page}`,
+      );
 
       if (!response.ok) {
-        throw new Error(`Devpost API request failed with ${response.status}.`);
+        throw new UpstreamError(
+          `Devpost API request failed with ${response.status}.`,
+        );
       }
 
-      const data = (await response.json()) as DevpostApiResponse;
+      const data = (await readJsonBody(
+        response,
+        "Devpost",
+      )) as DevpostApiResponse;
 
-      const rawHackathons = Array.isArray(data.hackathons)
+      const rawHackathons: unknown[] = Array.isArray(data.hackathons)
         ? data.hackathons
         : [];
 
-      const hackathons = rawHackathons.filter(isDevpostHackathon);
+      if (rawHackathons.length === 0) {
+        exhausted = true;
 
-      if (hackathons.length === 0) {
         break;
       }
 
-      for (const hackathon of hackathons) {
-        if (!matchesKeyword(hackathon, params.keyword)) {
+      pagesFetched += 1;
+
+      /**
+       * Start after the hackathons that an earlier request already
+       * returned from this page.
+       */
+      for (
+        let index = nextOffset - pageStart;
+        index < rawHackathons.length;
+        index += 1
+      ) {
+        const raw = rawHackathons[index];
+
+        /**
+         * Count this hackathon as looked at whether or not it
+         * matches. The cursor then never goes back to it and never
+         * skips the ones that come after it.
+         */
+        nextOffset = pageStart + index + 1;
+
+        if (!isDevpostHackathon(raw)) {
           continue;
         }
 
-        const opportunity = normalizeHackathon(hackathon);
+        if (!matchesKeyword(raw, params.keyword)) {
+          continue;
+        }
+
+        const opportunity = normalizeHackathon(raw);
 
         if (!opportunity) {
           continue;
@@ -1166,20 +1221,28 @@ export class DevpostProvider implements OpportunityProvider {
         }
       }
 
-      currentOffset += hackathons.length;
-      pagesFetched += 1;
+      /**
+       * A page with fewer hackathons than a full page is Devpost's
+       * last page.
+       */
+      if (
+        rawHackathons.length < DEFAULT_PAGE_SIZE &&
+        nextOffset >= pageStart + rawHackathons.length
+      ) {
+        exhausted = true;
 
-      if (hackathons.length < DEFAULT_PAGE_SIZE) {
         break;
       }
     }
 
-    const nextCursor =
-      opportunities.length >= limit ? `devpost:${currentOffset}` : undefined;
-
+    /**
+     * Give the caller a cursor unless Devpost is out of hackathons.
+     * This also covers the case where the page limit was reached
+     * while looking for keyword matches, so the search can continue.
+     */
     return {
       opportunities,
-      ...(nextCursor ? { nextCursor } : {}),
+      ...(exhausted ? {} : { nextCursor: `devpost:${nextOffset}` }),
     };
   }
 
@@ -1194,13 +1257,13 @@ export class DevpostProvider implements OpportunityProvider {
     }
 
     const normalizedUrl = normalizeUrl(url);
-    const response = await fetch(normalizedUrl);
+    const response = await fetchWithTimeout(normalizedUrl);
 
     if (!response.ok) {
       return null;
     }
 
-    const html = await response.text();
+    const html = await readTextBody(response, "Devpost");
 
     return extractOpportunityFromDevpostPage(html, normalizedUrl);
   }
@@ -1221,15 +1284,15 @@ export class DevpostProvider implements OpportunityProvider {
     opportunity: Opportunity,
   ): Promise<OpportunityPreparationContext> {
     const overviewUrl = normalizeUrl(opportunity.url);
-    const response = await fetch(overviewUrl);
+    const response = await fetchWithTimeout(overviewUrl);
 
     if (!response.ok) {
-      throw new Error(
+      throw new UpstreamError(
         `Devpost preparation request failed with ${response.status}.`,
       );
     }
 
-    const overviewHtml = await response.text();
+    const overviewHtml = await readTextBody(response, "Devpost");
 
     const overview: RetrievedPage = {
       url: overviewUrl,

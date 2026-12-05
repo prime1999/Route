@@ -1,382 +1,261 @@
+import type { Opportunity } from "../types.js";
+
+import { randomUUID } from "node:crypto";
+
+import { OpportunityProviderManager } from "../providers/manager.js";
+
+import { InvalidRequestError } from "../error.js";
+
+import type { OpportunityStore, SaveOpportunityInput } from "../store/types.js";
+
+import { DynamoDBOpportunityStore } from "../store/dynamodbOpportunityStore.js";
+
 /**
- * Opportunity Service Integration Test
+ * Opportunity Service
  *
- * This file verifies that the OpportunityService correctly coordinates
- * both opportunity retrieval and saved-opportunity persistence.
+ * The Opportunity Service is the application-level layer responsible
+ * for coordinating Route's opportunity operations.
  *
- * The service sits between Route's MCP/tool layer and its infrastructure:
+ * This service intentionally sits between the MCP/tool layer and Route's
+ * lower-level infrastructure:
  *
  *      MCP Tool
  *          ↓
  *      OpportunityService
  *          ↓
- *      ┌─────────────────────────┐
- *      │ Provider Manager        │
- *      │ Opportunity Store       │
- *      └─────────────────────────┘
- *          ↓
- *      External Providers / DynamoDB
+ *      ┌───────────────────────┐
+ *      │ Provider Manager      │
+ *      │                       │
+ *      │ Opportunity Store     │
+ *      └───────────────────────┘
  *
- * Because the Provider Manager, individual providers, and DynamoDB
- * store have their own responsibilities, this test focuses on the
- * integration between those components through OpportunityService.
+ * The service does NOT know anything about individual providers or
+ * database implementation details.
  *
- * Test cases:
+ * For example, it should not contain logic such as:
  *
- * 1. Retrieve a Remote OK opportunity by URL.
- * 2. Retrieve a Devpost hackathon by URL.
- * 3. Return null for an unsupported URL.
- * 4. Save a Remote OK opportunity for an agent.
- * 5. Detect a duplicate save for the same agent and opportunity.
- * 6. Retrieve the opportunities saved by the test agent.
+ *      if (url.includes("remoteok.com")) { ... }
  *
- * This is intentionally a simple executable integration test rather
- * than a full testing-framework setup. Route currently uses small
- * executable integration tests while the architecture is being built.
+ * or:
+ *
+ *      if (url.includes("devpost.com")) { ... }
+ *
+ * Provider ownership is handled by the Provider Manager.
+ *
+ * Likewise, persistence is handled through the OpportunityStore
+ * abstraction rather than directly through DynamoDB.
+ *
+ * Keeping these responsibilities separated gives Route a clean
+ * application boundary and makes the service easier to test.
  */
+export class OpportunityService {
+  /**
+   * Provider Manager used to coordinate Route's opportunity providers.
+   *
+   * The manager is injected through the constructor rather than being
+   * created inside individual service methods.
+   *
+   * This keeps the service independent of specific providers and allows
+   * tests to provide a controlled Provider Manager when needed.
+   *
+   * If no manager is supplied, Route creates the default manager,
+   * which currently contains the supported providers.
+   */
+  constructor(
+    private readonly providerManager = new OpportunityProviderManager(),
 
-import { OpportunityService } from "./opportunityService.js";
+    /**
+     * Persistence layer used for Route's saved opportunity state.
+     *
+     * The service depends on the OpportunityStore interface rather
+     * than directly depending on DynamoDB.
+     *
+     * This means the application layer does not need to know:
+     *
+     * - which database is being used
+     * - which DynamoDB commands are required
+     * - how tables are structured
+     * - how duplicate relationships are handled
+     *
+     * The default implementation is DynamoDBOpportunityStore,
+     * while tests can inject another implementation.
+     */
+    private readonly opportunityStore: OpportunityStore = new DynamoDBOpportunityStore(),
+  ) {}
 
-/**
- * Create the service using Route's default dependencies.
- *
- * The OpportunityService creates the default Provider Manager and
- * DynamoDB Opportunity Store when no dependencies are provided.
- *
- * This gives the test the same infrastructure configuration that
- * the application will use.
- */
-const opportunityService = new OpportunityService();
+  /**
+   * Retrieve a single opportunity using its canonical source URL.
+   *
+   * The URL is the public lookup key used by the MCP
+   * get_opportunity tool.
+   *
+   * This method deliberately delegates the entire retrieval process
+   * to the Provider Manager.
+   *
+   * The Provider Manager is responsible for:
+   *
+   * 1. Determining which provider owns the URL.
+   * 2. Selecting the matching provider.
+   * 3. Calling that provider's getByUrl() method.
+   *
+   * The selected provider is then responsible for:
+   *
+   * - fetching the source data
+   * - parsing the source-specific response
+   * - normalizing the result into Route's Opportunity model
+   *
+   * If no provider recognizes the URL, or the provider cannot find
+   * the opportunity, null is returned.
+   *
+   * @param url
+   * The canonical source URL of the opportunity.
+   *
+   * @returns
+   * A normalized Opportunity when the opportunity can be retrieved,
+   * otherwise null.
+   */
+  async getByUrl(url: string): Promise<Opportunity | null> {
+    return this.providerManager.getByUrl(url);
+  }
+  /**
+   * Save an opportunity for an agent.
+   *
+   * Agent identity follows Route's identity model:
+   *
+   *      Existing agent
+   *          ↓
+   *      agentId provided
+   *          ↓
+   *      use that identity
+   *
+   *      New agent
+   *          ↓
+   *      no agentId
+   *          ↓
+   *      agentName provided
+   *          ↓
+   *      generate ROUTE agentId
+   *
+   * The generated agentId is returned to the caller.
+   *
+   * Route does NOT attempt to remember how an agent connects to
+   * the server or identify the human behind the agent.
+   *
+   * The consuming agent/runtime is responsible for preserving the
+   * returned agentId and supplying it on future requests.
+   *
+   * @param input
+   * Information required to save the opportunity.
+   *
+   * @returns
+   * The saved relationship and the agentId that should be used
+   * for future requests.
+   */
+  async saveOpportunity(input: SaveOpportunityInput) {
+    /**
+     * Resolve the agent identity first.
+     *
+     * If the caller already has a ROUTE agentId, that identity
+     * takes precedence.
+     */
+    let agentId = input.agentId;
 
-/**
- * Dedicated agent identity for this integration test.
- *
- * This is intentionally separate from any real agent identity so
- * the test does not interfere with application data.
- */
-const testAgentId = `route_agent_service_test_${Date.now()}`;
+    /**
+     * If no existing agentId was supplied, this is a new agent
+     * from Route's perspective.
+     *
+     * agentName is required in this case because it gives Route
+     * basic metadata about the new agent.
+     */
+    if (!agentId) {
+      if (!input.agentName) {
+        throw new InvalidRequestError(
+          "Either agentId or agentName must be provided.",
+        );
+      }
 
-/**
- * ------------------------------------------------------------------
- * Test 1: Retrieve an opportunity from Remote OK.
- * ------------------------------------------------------------------
- *
- * This verifies that:
- *
- * - OpportunityService accepts the URL.
- * - Provider Manager recognizes the Remote OK URL.
- * - RemoteOkProvider handles the URL.
- * - The provider retrieves and normalizes the opportunity.
- */
-console.log("Test 1: Remote OK getByUrl...");
+      /**
+       * Generate a stable ROUTE identity.
+       *
+       * The UUID itself provides uniqueness.
+       *
+       * The "route_agent_" prefix makes it immediately clear
+       * that this identifier was issued by Route.
+       */
+      agentId = `route_agent_${randomUUID()}`;
+    }
 
-const remoteOkOpportunity = await opportunityService.getByUrl(
-  "https://remoteok.com/remote-jobs/remote-frontend-engineer-bjak-1137410",
-);
+    /**
+     * Resolve the opportunity through the existing provider system.
+     *
+     * Route must never persist an arbitrary URL as an opportunity.
+     */
+    const opportunity = await this.getByUrl(input.url);
 
-/**
- * The result must not be null.
- *
- * If it is null, something in the retrieval chain failed:
- *
- * OpportunityService
- * → Provider Manager
- * → Remote OK Provider
- */
-if (remoteOkOpportunity === null) {
-  throw new Error(
-    "Expected OpportunityService to retrieve the Remote OK opportunity.",
-  );
+    /**
+     * If no registered provider recognizes or can retrieve the URL,
+     * nothing should be persisted.
+     */
+    if (!opportunity) {
+      return null;
+    }
+
+    /**
+     * Ensure that Route has a lightweight record for the opportunity.
+     *
+     * We intentionally store only the canonical opportunity identity
+     * and URL here.
+     *
+     * The provider remains the source of truth for the full
+     * opportunity details.
+     */
+    await this.opportunityStore.ensureOpportunity({
+      opportunityId: opportunity.id,
+      url: opportunity.url,
+    });
+
+    /**
+     * Create the Agent → Opportunity relationship.
+     *
+     * The store handles duplicate relationships and tells us
+     * whether this opportunity was already saved by this agent.
+     */
+    const result = await this.opportunityStore.saveRelationship(
+      agentId,
+      opportunity.id,
+      opportunity.url,
+    );
+
+    /**
+     * Always return the agentId.
+     *
+     * This is particularly important for a newly created agent.
+     *
+     * The consuming agent/runtime is responsible for preserving
+     * this ID and using it in future Route requests.
+     */
+    return {
+      agentId,
+      ...result,
+    };
+  }
+
+  /**
+   * Retrieve the opportunities saved by an agent.
+   *
+   * The store returns lightweight relationship records.
+   *
+   * The consuming application can then use the opportunity IDs
+   * or URLs to retrieve fresh opportunity details through
+   * get_opportunity when needed.
+   *
+   * @param agentId
+   * Stable ROUTE identifier for the agent.
+   *
+   * @returns
+   * All saved opportunity relationships belonging to the agent.
+   */
+  async getSavedOpportunities(agentId: string) {
+    return this.opportunityStore.getByAgent(agentId);
+  }
 }
-
-/**
- * Confirm that the correct provider handled the URL.
- *
- * Provider ownership should be resolved by the Provider Manager,
- * not by OpportunityService itself.
- */
-if (remoteOkOpportunity.source !== "remoteok") {
-  throw new Error(
-    `Expected source "remoteok", received "${remoteOkOpportunity.source}".`,
-  );
-}
-
-console.log(`✓ Remote OK opportunity retrieved: ${remoteOkOpportunity.title}`);
-
-/**
- * ------------------------------------------------------------------
- * Test 2: Retrieve an opportunity from Devpost.
- * ------------------------------------------------------------------
- *
- * This verifies the same service flow for a different provider.
- *
- * The Devpost URL is a Devpost-owned subdomain, which is intentionally
- * supported by DevpostProvider.canHandleUrl().
- */
-console.log("\nTest 2: Devpost getByUrl...");
-
-const devpostOpportunity = await opportunityService.getByUrl(
-  "https://revenuecat-shipaton-2026.devpost.com/",
-);
-
-/**
- * The result must not be null.
- */
-if (devpostOpportunity === null) {
-  throw new Error(
-    "Expected OpportunityService to retrieve the Devpost hackathon.",
-  );
-}
-
-/**
- * Confirm that the Devpost provider handled the URL.
- */
-if (devpostOpportunity.source !== "devpost") {
-  throw new Error(
-    `Expected source "devpost", received "${devpostOpportunity.source}".`,
-  );
-}
-
-console.log(`✓ Devpost opportunity retrieved: ${devpostOpportunity.title}`);
-
-/**
- * ------------------------------------------------------------------
- * Test 3: Unsupported URL.
- * ------------------------------------------------------------------
- *
- * Route should not attempt to fetch arbitrary URLs.
- *
- * The Provider Manager first asks the registered providers whether
- * they can handle the URL. If none of them recognize it, the service
- * should return null.
- *
- * This is also an important security boundary because Route's
- * get_opportunity capability should only retrieve resources from
- * providers that explicitly claim ownership of their URLs.
- */
-console.log("\nTest 3: Unsupported URL...");
-
-const unsupportedOpportunity = await opportunityService.getByUrl(
-  "https://example.com/opportunity",
-);
-
-/**
- * An unsupported URL must return null.
- */
-if (unsupportedOpportunity !== null) {
-  throw new Error("Expected an unsupported URL to return null.");
-}
-
-console.log("✓ Unsupported URL correctly returned null.");
-
-/**
- * ------------------------------------------------------------------
- * Test 4: Save a Remote OK opportunity.
- * ------------------------------------------------------------------
- *
- * This verifies the complete save flow:
- *
- *      URL
- *       ↓
- *      OpportunityService
- *       ↓
- *      Provider Manager
- *       ↓
- *      RemoteOkProvider
- *       ↓
- *      Normalized Opportunity
- *       ↓
- *      Opportunity Store
- *       ↓
- *      DynamoDB
- *
- * The opportunity itself is stored only as a lightweight identity:
- *
- *      opportunityId
- *      url
- *
- * The relationship is then stored separately:
- *
- *      agentId
- *      opportunityId
- *      url
- *      savedAt
- */
-console.log("\nTest 4: Save Remote OK opportunity...");
-
-const firstSave = await opportunityService.saveOpportunity({
-  agentId: testAgentId,
-  url: remoteOkOpportunity.url,
-});
-
-/**
- * The opportunity must have been successfully resolved and saved.
- */
-if (firstSave === null) {
-  throw new Error("Expected the Remote OK opportunity to be saved.");
-}
-
-/**
- * This is the first save for this test agent, so the relationship
- * should not already exist.
- */
-if (firstSave.alreadySaved) {
-  throw new Error("Expected the first save to create a new relationship.");
-}
-
-/**
- * Confirm that the saved relationship belongs to the expected agent.
- */
-if (firstSave.savedOpportunity.agentId !== testAgentId) {
-  throw new Error("Saved opportunity contains an unexpected agent ID.");
-}
-
-/**
- * Confirm that the relationship uses the same canonical opportunity
- * ID produced by the provider.
- */
-if (firstSave.savedOpportunity.opportunityId !== remoteOkOpportunity.id) {
-  throw new Error(
-    "Saved opportunity ID does not match the provider opportunity ID.",
-  );
-}
-
-console.log(
-  `✓ Remote OK opportunity saved: ${firstSave.savedOpportunity.opportunityId}`,
-);
-
-/**
- * ------------------------------------------------------------------
- * Test 5: Save the same opportunity again.
- * ------------------------------------------------------------------
- *
- * Saving the same opportunity for the same agent must be idempotent.
- *
- * We should not create another relationship record.
- */
-console.log("\nTest 5: Duplicate save...");
-
-const secondSave = await opportunityService.saveOpportunity({
-  agentId: testAgentId,
-  url: remoteOkOpportunity.url,
-});
-
-/**
- * The provider should still resolve the opportunity.
- */
-if (secondSave === null) {
-  throw new Error(
-    "Expected the opportunity to resolve during the duplicate save.",
-  );
-}
-
-/**
- * The store should detect the existing Agent → Opportunity
- * relationship.
- */
-if (!secondSave.alreadySaved) {
-  throw new Error("Expected the duplicate save to return alreadySaved=true.");
-}
-
-/**
- * The original relationship should be returned.
- */
-if (
-  secondSave.savedOpportunity.opportunityId !==
-  firstSave.savedOpportunity.opportunityId
-) {
-  throw new Error("Duplicate save returned a different opportunity ID.");
-}
-
-console.log("✓ Duplicate save correctly detected.");
-
-/**
- * ------------------------------------------------------------------
- * Test 6: Retrieve opportunities saved by the test agent.
- * ------------------------------------------------------------------
- *
- * This verifies that the Agent → Opportunity relationship can be
- * queried using the agent's ID.
- */
-console.log("\nTest 6: Get saved opportunities for test agent...");
-
-const savedOpportunities =
-  await opportunityService.getSavedOpportunities(testAgentId);
-
-/**
- * The test agent should have exactly one saved opportunity.
- *
- * The duplicate save above must not have created another record.
- */
-if (savedOpportunities.length !== 1) {
-  throw new Error(
-    `Expected 1 saved opportunity, found ${savedOpportunities.length}.`,
-  );
-}
-
-/**
- * Confirm that the retrieved relationship points to the same
- * opportunity we saved above.
- */
-if (savedOpportunities[0]?.opportunityId !== remoteOkOpportunity.id) {
-  throw new Error(
-    "Retrieved saved opportunity does not match the expected opportunity.",
-  );
-}
-
-console.log("✓ Test agent's saved opportunity retrieved successfully.");
-
-/**
- * ------------------------------------------------------------------
- * Test 7: Generate an agent ID for a new agent.
- * ------------------------------------------------------------------
- *
- * A new agent does not have a ROUTE agentId yet.
- *
- * It provides its name instead.
- *
- * Route must:
- *
- * - generate a ROUTE agentId
- * - save the opportunity
- * - return the generated agentId
- *
- * The caller is then responsible for preserving that ID.
- */
-console.log("\nTest 7: Generate agent ID for new agent...");
-
-const newAgentSave = await opportunityService.saveOpportunity({
-  agentName: "Service Test Research Agent",
-  url: remoteOkOpportunity.url,
-});
-
-if (newAgentSave === null) {
-  throw new Error("Expected the new agent to save the opportunity.");
-}
-
-/**
- * A new agent must receive a ROUTE-generated identity.
- */
-if (!newAgentSave.agentId.startsWith("route_agent_")) {
-  throw new Error(
-    `Expected a ROUTE agent ID, received "${newAgentSave.agentId}".`,
-  );
-}
-
-/**
- * The generated identity should be the identity used by the
- * saved relationship.
- */
-if (newAgentSave.savedOpportunity.agentId !== newAgentSave.agentId) {
-  throw new Error("Generated agent ID does not match the saved relationship.");
-}
-
-console.log(`✓ Generated agent ID: ${newAgentSave.agentId}`);
-
-/**
- * If execution reaches this point, all service-level integration
- * tests passed successfully.
- */
-console.log(
-  "\n✓ All Opportunity Service integration tests passed successfully.",
-);

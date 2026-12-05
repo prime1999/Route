@@ -35,6 +35,8 @@ import { createServer } from "node:http";
 
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
+import { installLifecycle } from "./lifeCycle.js";
+
 import { createMcpServer } from "./server/mcpServer.js";
 
 /**
@@ -104,6 +106,26 @@ const httpServer = createServer(async (req, res) => {
     req.url ?? "/",
     `http://${req.headers.host ?? `localhost:${PORT}`}`,
   );
+
+  /**
+   * While shutting down, ask clients to retry instead of starting
+   * sessions that are about to be closed.
+   */
+  if (lifecycle.isShuttingDown()) {
+    res.writeHead(503, {
+      "Content-Type": "application/json",
+      Connection: "close",
+    });
+
+    res.end(
+      JSON.stringify({
+        error: "Service Unavailable",
+        message: "Route is shutting down. Please retry shortly.",
+      }),
+    );
+
+    return;
+  }
 
   /**
    * Route only the MCP endpoint through the MCP transport.
@@ -286,7 +308,15 @@ const httpServer = createServer(async (req, res) => {
          * Close the MCP server as well so any resources associated
          * with the session can be released.
          */
-        await mcpServer.close();
+        try {
+          await mcpServer.close();
+        } catch (error) {
+          /**
+           * This handler runs on its own, so an error here would be an
+           * unhandled rejection. Log it instead.
+           */
+          console.error("Error closing MCP session:", error);
+        }
       };
     }
   } catch (error) {
@@ -310,6 +340,15 @@ const httpServer = createServer(async (req, res) => {
     }
   }
 });
+
+/**
+ * Process lifecycle: crash handling, clean shutdown and a clear error
+ * when the port is already in use. See src/lifecycle.ts.
+ *
+ * This is created after the server so it can close it, and before
+ * listen() so the server-error handler is ready.
+ */
+const lifecycle = installLifecycle(httpServer, sessions);
 
 /**
  * Start the HTTP server.

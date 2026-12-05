@@ -3,6 +3,10 @@ import { z } from "zod";
 
 import { OpportunityService } from "../../opportunities/services/opportunityService.js";
 
+import { withUntrustedNotice } from "./untrustedNotice.js";
+
+import { runTool } from "./toolErrors.js";
+
 /**
  * Register the get_opportunity MCP tool.
  *
@@ -77,61 +81,62 @@ export function registerGetOpportunityTool(server: McpServer): void {
      * The MCP SDK has already validated the input against the Zod
      * schema before this handler runs.
      */
-    async ({ url }) => {
-      /**
-       * Ask the application service to retrieve the opportunity.
-       *
-       * The service delegates provider resolution and retrieval to
-       * the Provider Manager.
-       */
-      const opportunity = await opportunityService.getByUrl(url);
+    async ({ url }) =>
+      runTool("get_opportunity", async () => {
+        /**
+         * Ask the application service to retrieve the opportunity.
+         *
+         * The service delegates provider resolution and retrieval to
+         * the Provider Manager.
+         */
+        const opportunity = await opportunityService.getByUrl(url);
 
-      /**
-       * If no registered provider recognizes the URL, or the provider
-       * cannot find the requested opportunity, return a clear
-       * human-readable MCP response.
-       *
-       * We intentionally return a normal tool response rather than
-       * introducing a custom error envelope at this stage.
-       *
-       * The MCP response contract can be refined later after testing
-       * the tool through the real MCP client.
-       */
-      if (opportunity === null) {
+        /**
+         * If no registered provider recognizes the URL, or the provider
+         * cannot find the requested opportunity, return a clear
+         * human-readable MCP response.
+         *
+         * We intentionally return a normal tool response rather than
+         * introducing a custom error envelope at this stage.
+         *
+         * The MCP response contract can be refined later after testing
+         * the tool through the real MCP client.
+         */
+        if (opportunity === null) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Route could not retrieve an opportunity from this URL: ${url}`,
+              },
+            ],
+          };
+        }
+
+        /**
+         * Return the normalized Route Opportunity as JSON.
+         *
+         * JSON keeps the response structured enough for an AI agent
+         * to reason over fields such as:
+         *
+         * - title
+         * - organization
+         * - description
+         * - deadline
+         * - remote
+         * - metadata
+         *
+         * without the MCP tool having to generate a human-oriented
+         * presentation.
+         */
         return {
           content: [
             {
               type: "text",
-              text: `Route could not retrieve an opportunity from this URL: ${url}`,
+              text: JSON.stringify(withUntrustedNotice(opportunity)),
             },
           ],
         };
-      }
-
-      /**
-       * Return the normalized Route Opportunity as JSON.
-       *
-       * JSON keeps the response structured enough for an AI agent
-       * to reason over fields such as:
-       *
-       * - title
-       * - organization
-       * - description
-       * - deadline
-       * - remote
-       * - metadata
-       *
-       * without the MCP tool having to generate a human-oriented
-       * presentation.
-       */
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(opportunity, null, 2),
-          },
-        ],
-      };
-    },
+      }),
   );
 }

@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
 
+import { OPPORTUNITY_TYPES } from "../types.js";
+
 import type { Opportunity, OpportunityType } from "../types.js";
 
 import {
@@ -8,6 +10,8 @@ import {
 } from "../providers/manager.js";
 
 import type { OpportunitySearchParams } from "../providers/types.js";
+
+import { DEFAULT_PROVIDER_LIMIT } from "../providers/types.js";
 
 /**
  * The Route-level cursor is intentionally different from the
@@ -41,6 +45,12 @@ interface RouteCursor {
 export interface OpportunitySearchResult {
   opportunities: Opportunity[];
   nextCursor?: string;
+
+  /**
+   * Present only when some sources could not be searched. The
+   * opportunities from the other sources are still returned.
+   */
+  warnings?: string[];
 }
 
 /**
@@ -187,11 +197,9 @@ export class OpportunitySearchService {
      */
     const grouped = this.groupByType(uniqueResults);
 
-    const supportedTypes: OpportunityType[] = ["job", "hackathon"];
-
     const finalResults: Opportunity[] = [];
 
-    for (const opportunityType of supportedTypes) {
+    for (const opportunityType of OPPORTUNITY_TYPES) {
       const typeResults = grouped.get(opportunityType) ?? [];
 
       finalResults.push(...typeResults.slice(0, limit));
@@ -223,10 +231,14 @@ export class OpportunitySearchService {
      *
      *   5 jobs
      *   5 hackathons
+     *   5 grants
      *
      * rather than 5 total opportunities.
+     *
+     * When the caller does not send a limit, every source returns up
+     * to DEFAULT_PROVIDER_LIMIT (10) opportunities.
      */
-    const limit = params.limit ?? 5;
+    const limit = params.limit ?? DEFAULT_PROVIDER_LIMIT;
 
     /**
      * Prevent nonsensical limits from reaching providers.
@@ -285,9 +297,18 @@ export class OpportunitySearchService {
       });
     }
 
+    /**
+     * Tell the caller which sources could not be searched, so an
+     * empty or short result is not mistaken for "nothing exists".
+     */
+    const warnings = providerResult.failures.map(
+      (failure) => `Could not search ${failure.provider}: ${failure.message}`,
+    );
+
     return {
       opportunities: finalResults,
       nextCursor,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 }
