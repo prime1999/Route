@@ -40,6 +40,26 @@ interface Entry<T> {
   storedAt: number;
 }
 
+/**
+ * A cached value together with when it was fetched from the source.
+ */
+export interface CacheResult<T> {
+  value: T;
+
+  /**
+   * When the value was loaded from the source (milliseconds since the
+   * epoch). For a value served from the cache this is the time of the
+   * original load, not the time of this call.
+   */
+  storedAt: number;
+
+  /**
+   * True when the value is older than its expiry because refreshing it
+   * failed.
+   */
+  stale: boolean;
+}
+
 const DEFAULT_MAX_ENTRIES = 100;
 
 /**
@@ -59,6 +79,8 @@ const DEFAULT_MAX_ENTRIES = 100;
  *   stale-on-error window, that value is returned and a warning is
  *   logged, so a brief outage at the source does not empty the
  *   results.
+ * - getWithInfo() also says when the value was loaded and whether it
+ *   is stale, so responses can tell the caller how fresh it is.
  *
  * The cache lives in this process only. It is cleared when the server
  * restarts and is not shared between server instances.
@@ -66,7 +88,7 @@ const DEFAULT_MAX_ENTRIES = 100;
 export class TtlCache<T> {
   private readonly entries = new Map<string, Entry<T>>();
 
-  private readonly inFlight = new Map<string, Promise<T>>();
+  private readonly inFlight = new Map<string, Promise<CacheResult<T>>>();
 
   private readonly now: () => number;
 
@@ -79,6 +101,14 @@ export class TtlCache<T> {
     load: () => Promise<T>,
     getOptions: TtlCacheGetOptions<T> = {},
   ): Promise<T> {
+    return (await this.getWithInfo(key, load, getOptions)).value;
+  }
+
+  async getWithInfo(
+    key: string,
+    load: () => Promise<T>,
+    getOptions: TtlCacheGetOptions<T> = {},
+  ): Promise<CacheResult<T>> {
     const entry = this.entries.get(key);
 
     if (entry && this.now() - entry.storedAt < this.options.ttlMs) {
@@ -90,7 +120,7 @@ export class TtlCache<T> {
 
       this.entries.set(key, entry);
 
-      return entry.value;
+      return { value: entry.value, storedAt: entry.storedAt, stale: false };
     }
 
     const pending = this.inFlight.get(key);
@@ -122,15 +152,17 @@ export class TtlCache<T> {
     load: () => Promise<T>,
     getOptions: TtlCacheGetOptions<T>,
     expired: Entry<T> | undefined,
-  ): Promise<T> {
+  ): Promise<CacheResult<T>> {
     try {
       const value = await load();
 
+      const storedAt = this.now();
+
       if (!getOptions.cacheIf || getOptions.cacheIf(value)) {
-        this.store(key, value);
+        this.store(key, value, storedAt);
       }
 
-      return value;
+      return { value, storedAt, stale: false };
     } catch (error) {
       const staleLimit =
         this.options.ttlMs + (this.options.staleOnErrorMs ?? 0);
@@ -140,17 +172,21 @@ export class TtlCache<T> {
           `[route] ${this.options.name}: refresh failed, using an older cached copy.`,
         );
 
-        return expired.value;
+        return {
+          value: expired.value,
+          storedAt: expired.storedAt,
+          stale: true,
+        };
       }
 
       throw error;
     }
   }
 
-  private store(key: string, value: T): void {
+  private store(key: string, value: T, storedAt: number): void {
     this.entries.delete(key);
 
-    this.entries.set(key, { value, storedAt: this.now() });
+    this.entries.set(key, { value, storedAt });
 
     const maxEntries = this.options.maxEntries ?? DEFAULT_MAX_ENTRIES;
 

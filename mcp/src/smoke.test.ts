@@ -70,6 +70,19 @@ const OPEN_EVERYWHERE_TERMS = [
   "international",
 ];
 
+/**
+ * True when a job's stated location is open to the requested place:
+ * it is open worldwide, or it mentions the place.
+ */
+function isAllowedForLocation(location: string): boolean {
+  const text = location.toLowerCase();
+
+  return (
+    OPEN_EVERYWHERE_TERMS.some((term) => text.includes(term)) ||
+    text.includes(LOCATION.toLowerCase())
+  );
+}
+
 type Status = "PASS" | "FAIL" | "WARN";
 
 interface CheckResult {
@@ -157,6 +170,44 @@ async function callJson(
   }
 
   return { raw, seconds };
+}
+
+/**
+ * Check one freshness entry: when the data was refreshed, its age in
+ * numbers and words, and whether it is a stale copy. Returns a
+ * description of the problem, or undefined when it is well formed.
+ */
+function freshnessProblem(entry: unknown): string | undefined {
+  if (typeof entry !== "object" || entry === null) {
+    return "not an object";
+  }
+
+  const fields = entry as Record<string, unknown>;
+
+  if (
+    typeof fields.refreshedAt !== "string" ||
+    Number.isNaN(Date.parse(fields.refreshedAt))
+  ) {
+    return "refreshedAt is missing or not a date";
+  }
+
+  if (typeof fields.ageSeconds !== "number" || fields.ageSeconds < 0) {
+    return "ageSeconds is missing or negative";
+  }
+
+  if (typeof fields.age !== "string" || fields.age === "") {
+    return "age (plain words) is missing";
+  }
+
+  if (typeof fields.stale !== "boolean") {
+    return "stale is missing";
+  }
+
+  return undefined;
+}
+
+function describeFreshness(entry: Record<string, unknown>): string {
+  return `${String(entry.age)}${entry.stale === true ? " (stale)" : ""}`;
 }
 
 /**
@@ -257,6 +308,34 @@ async function runJobChecks(client: ToolCaller): Promise<CheckResult[]> {
       : `first key is "${firstKey}"`,
   );
 
+  /**
+   * 7. The response says how fresh each source's data is.
+   */
+  const freshnessList = Array.isArray(search.data.freshness)
+    ? (search.data.freshness as unknown[])
+    : [];
+
+  const freshnessProblems = freshnessList
+    .map((entry) => freshnessProblem(entry))
+    .filter((problem): problem is string => problem !== undefined);
+
+  record(
+    "7. search says how fresh each source's data is",
+    freshnessList.length > 0 && freshnessProblems.length === 0
+      ? "PASS"
+      : "FAIL",
+    freshnessList.length === 0
+      ? "no freshness list in the response"
+      : freshnessProblems.length > 0
+        ? freshnessProblems.join("; ")
+        : freshnessList
+            .map(
+              (entry) =>
+                `${String((entry as Record<string, unknown>).source)}: ${describeFreshness(entry as Record<string, unknown>)}`,
+            )
+            .join(", "),
+  );
+
   if (jobs.length === 0) {
     /**
      * Nothing matched. Run three wider searches to find out why, so
@@ -297,15 +376,24 @@ async function runJobChecks(client: ToolCaller): Promise<CheckResult[]> {
     let likelyCause: string;
 
     /**
-     * Show where the jobs hidden by the location filter are based.
-     * This also shows whether Remote OK's location field is filled in.
+     * Jobs for this keyword that the location filter really would
+     * hide: they state a location that is neither open worldwide nor
+     * the requested place. Showing only these keeps the message from
+     * blaming the location filter when it is not the cause.
      */
-    const hiddenLocations = keywordOnly
+    const reallyHidden = keywordOnly.filter(
+      (job) => job.location && !isAllowedForLocation(job.location),
+    );
+
+    const hiddenLocations = reallyHidden
       .slice(0, 5)
-      .map((job) => `${job.title} [${job.location ?? "no location"}]`)
+      .map((job) => `${job.title} [${job.location}]`)
       .join("; ");
 
-    if (
+    if (mainWarnings.length > 0) {
+      likelyCause =
+        "The job search itself reported a source problem (see the warning), so jobs may exist but could not be fetched this time. Run the test again.";
+    } else if (
       anyJobs.length === 0 &&
       (keywordOnly.length > 0 || keywordWithDescription.length > 0)
     ) {
@@ -314,8 +402,10 @@ async function runJobChecks(client: ToolCaller): Promise<CheckResult[]> {
     } else if (anyJobs.length === 0) {
       likelyCause =
         "Remote OK returned no jobs at all. The feed may be unreachable, blocked or rate-limited from this machine.";
-    } else if (keywordOnly.length > 0) {
+    } else if (keywordOnly.length > 0 && reallyHidden.length > 0) {
       likelyCause = `The location filter removed every match. Jobs with a stated location other than worldwide or ${LOCATION} are hidden. Hidden job(s): ${hiddenLocations}`;
+    } else if (keywordOnly.length > 0) {
+      likelyCause = `Jobs exist for this keyword and none are restricted away from ${LOCATION}, so the empty result was probably a one-off failure. Run the test again.`;
     } else if (keywordWithDescription.length > 0) {
       likelyCause =
         "No job has the keyword in its title, company or tags; it only appears in descriptions. Try a broader keyword or searchDescription: true.";
@@ -364,13 +454,7 @@ async function runJobChecks(client: ToolCaller): Promise<CheckResult[]> {
       return false;
     }
 
-    const text = job.location.toLowerCase();
-
-    const allowed =
-      OPEN_EVERYWHERE_TERMS.some((term) => text.includes(term)) ||
-      text.includes(LOCATION.toLowerCase());
-
-    return !allowed;
+    return !isAllowedForLocation(job.location);
   });
 
   record(
@@ -629,6 +713,41 @@ async function runGrantChecks(client: ToolCaller): Promise<CheckResult[]> {
     detailOk
       ? `opportunity number ${String(metadata.opportunityNumber ?? "(missing)")}, took ${detail.seconds}s`
       : "expected the notice first, type grant and a title",
+  );
+
+  /**
+   * Ask for the same grant again. The server keeps recent grant
+   * records, so the repeat should be much faster than the first call.
+   */
+  const repeat = await callJson(client, "get_opportunity", { url: first.url });
+
+  const repeatIsFast =
+    repeat.data !== undefined &&
+    (repeat.seconds <= 2 || repeat.seconds <= detail.seconds / 2);
+
+  record(
+    "6b2. a repeated get_opportunity is fast (cache)",
+    repeat.data === undefined ? "FAIL" : repeatIsFast ? "PASS" : "WARN",
+    `first call ${detail.seconds}s, repeat ${repeat.seconds}s${
+      repeat.data !== undefined && !repeatIsFast
+        ? ". The repeat was not much faster: the server may be running older code, or Grants.gov is slow to answer."
+        : ""
+    }`,
+  );
+
+  /**
+   * 7b. A single opportunity says how fresh its data is.
+   */
+  const grantFreshness = metadata.freshness;
+
+  const grantFreshnessProblem = freshnessProblem(grantFreshness);
+
+  record(
+    "7b. get_opportunity says how fresh a grant's data is",
+    grantFreshnessProblem === undefined ? "PASS" : "FAIL",
+    grantFreshnessProblem === undefined
+      ? `first call: ${describeFreshness(grantFreshness as Record<string, unknown>)}`
+      : grantFreshnessProblem,
   );
 
   /**

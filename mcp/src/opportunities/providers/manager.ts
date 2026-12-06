@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 
 import { safeErrorMessage } from "../error.js";
 
+import { buildFreshness, type Freshness } from "../freshness.js";
+
 import type {
   OpportunityProvider,
   OpportunityProviderResult,
@@ -59,6 +61,13 @@ export interface OpportunityProviderManagerResult {
    * the other providers are still returned.
    */
   failures: ProviderFailure[];
+
+  /**
+   * How fresh each successful provider's data is, keyed by provider
+   * name. A provider that does not report this fetched its data live
+   * for this request, so it is reported as just refreshed.
+   */
+  freshness: Record<string, Freshness>;
 }
 
 /**
@@ -231,6 +240,7 @@ export class OpportunityProviderManager {
         opportunities: [],
         cursors: {},
         failures: [],
+        freshness: {},
       };
     }
 
@@ -288,11 +298,16 @@ export class OpportunityProviderManager {
 
     const failures: ProviderFailure[] = [];
 
+    const freshness: Record<string, Freshness> = {};
+
     for (const outcome of outcomes) {
       if ("result" in outcome) {
         opportunities.push(...outcome.result.opportunities);
 
         cursors[outcome.provider.name] = outcome.result.nextCursor;
+
+        freshness[outcome.provider.name] =
+          outcome.result.freshness ?? buildFreshness(Date.now(), false);
       } else {
         failures.push({
           provider: outcome.provider.name,
@@ -307,6 +322,7 @@ export class OpportunityProviderManager {
       opportunities,
       cursors,
       failures,
+      freshness,
     };
   }
 
@@ -342,7 +358,28 @@ export class OpportunityProviderManager {
     /**
      * Delegate retrieval and normalization to the provider.
      */
-    return provider.getByUrl(url);
+    const opportunity = await provider.getByUrl(url);
+
+    if (!opportunity) {
+      return null;
+    }
+
+    /**
+     * A provider that kept the data for a while (Grants.gov's grant
+     * record) has already set its own freshness. Anything else was
+     * fetched live just now.
+     */
+    if (opportunity.metadata?.freshness) {
+      return opportunity;
+    }
+
+    return {
+      ...opportunity,
+      metadata: {
+        ...opportunity.metadata,
+        freshness: buildFreshness(Date.now(), false),
+      },
+    };
   }
 
   /**
@@ -382,4 +419,23 @@ export class OpportunityProviderManager {
      */
     return provider.getPreparationContext(opportunity);
   }
+}
+
+/**
+ * The provider manager shared by the whole server process.
+ *
+ * Each provider keeps a cache (Remote OK's feed, Grants.gov grant
+ * details). If every tool, or every MCP session, built its own manager,
+ * each would get its own empty providers and the caches would never be
+ * reused. The services use this shared manager by default so that a
+ * result fetched once is available to every tool and every session.
+ *
+ * Providers hold only caches, so sharing them is safe.
+ */
+let sharedProviderManager: OpportunityProviderManager | undefined;
+
+export function getSharedProviderManager(): OpportunityProviderManager {
+  sharedProviderManager ??= new OpportunityProviderManager();
+
+  return sharedProviderManager;
 }

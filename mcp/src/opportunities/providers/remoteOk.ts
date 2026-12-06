@@ -16,6 +16,8 @@ import { UpstreamError } from "../error.js";
 
 import { TtlCache } from "./cache.js";
 
+import { buildFreshness } from "../freshness.js";
+
 /**
  * Remote OK's public API endpoint.
  *
@@ -180,7 +182,11 @@ export class RemoteOkProvider implements OpportunityProvider {
      * rate limiting. If a refresh fails, the last good copy (up to an
      * hour old) is used instead of returning nothing.
      */
-    const data = await this.feedCache.get("feed", () => this.fetchFeed());
+    const feed = await this.feedCache.getWithInfo("feed", () =>
+      this.fetchFeed(),
+    );
+
+    const data = feed.value;
 
     /**
      * Convert only valid Remote OK job records into
@@ -233,6 +239,7 @@ export class RemoteOkProvider implements OpportunityProvider {
     return {
       opportunities,
       nextCursor,
+      freshness: buildFreshness(feed.storedAt, feed.stale),
     };
   }
 

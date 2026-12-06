@@ -1,6 +1,9 @@
 import type { OpportunityPreparationContext } from "../preparation/types.js";
 
-import { OpportunityProviderManager } from "../providers/manager.js";
+import {
+  getSharedProviderManager,
+  OpportunityProviderManager,
+} from "../providers/manager.js";
 
 /**
  * Preparation Service
@@ -34,7 +37,7 @@ export class PreparationService {
    * external HTTP requests.
    */
   constructor(
-    private readonly providerManager = new OpportunityProviderManager(),
+    private readonly providerManager: OpportunityProviderManager = getSharedProviderManager(),
   ) {}
 
   /**

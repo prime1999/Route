@@ -2,7 +2,12 @@ import type { Opportunity } from "../types.js";
 
 import { randomUUID } from "node:crypto";
 
-import { OpportunityProviderManager } from "../providers/manager.js";
+import {
+  getSharedProviderManager,
+  OpportunityProviderManager,
+} from "../providers/manager.js";
+
+import { InvalidRequestError } from "../error.js";
 
 import type { OpportunityStore, SaveOpportunityInput } from "../store/types.js";
 
@@ -60,7 +65,7 @@ export class OpportunityService {
    * which currently contains the supported providers.
    */
   constructor(
-    private readonly providerManager = new OpportunityProviderManager(),
+    private readonly providerManager: OpportunityProviderManager = getSharedProviderManager(),
 
     /**
      * Persistence layer used for Route's saved opportunity state.
@@ -167,7 +172,9 @@ export class OpportunityService {
      */
     if (!agentId) {
       if (!input.agentName) {
-        throw new Error("Either agentId or agentName must be provided.");
+        throw new InvalidRequestError(
+          "Either agentId or agentName must be provided.",
+        );
       }
 
       /**

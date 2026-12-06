@@ -9,7 +9,21 @@ import { UpstreamError } from "../error.js";
 export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
 /**
- * fetch() with a timeout.
+ * How many times a request is repeated when the connection itself
+ * fails (a reset, a DNS hiccup, a connect problem). Such failures are
+ * often one-off on slower or less stable networks, and a second try
+ * usually succeeds.
+ *
+ * Every request Route sends to an outside source only reads data, so
+ * repeating one is safe. Timeouts are not repeated, because that would
+ * double the wait.
+ */
+const CONNECTION_RETRIES = 1;
+
+const RETRY_DELAY_MS = 500;
+
+/**
+ * fetch() with a timeout and one retry after a connection failure.
  *
  * Without a timeout, a source that accepts the connection but never
  * answers would keep a Route tool call waiting forever. With one, the
@@ -24,36 +38,91 @@ export async function fetchWithTimeout(
   init: RequestInit = {},
   timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
-  try {
-    return await fetch(url, {
-      ...init,
-      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    /**
-     * Only the host name is included in messages, so query strings
-     * are never copied into them.
-     */
-    let host = "the source";
-
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      host = new URL(url).hostname;
-    } catch {
-      // Keep the generic wording for unparseable URLs.
-    }
+      return await fetch(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError")
+      ) {
+        throw new UpstreamError(
+          `Request to ${hostOf(url)} timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+          { cause: error },
+        );
+      }
 
-    if (
-      error instanceof Error &&
-      (error.name === "TimeoutError" || error.name === "AbortError")
-    ) {
+      if (attempt < CONNECTION_RETRIES) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+
+        continue;
+      }
+
+      /**
+       * The error code (for example ECONNRESET or ENOTFOUND) says what
+       * kind of connection failure it was. It is a short fixed code,
+       * so it is safe to show.
+       */
+      const code = connectionErrorCode(error);
+
       throw new UpstreamError(
-        `Request to ${host} timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+        `Could not reach ${hostOf(url)}${code ? ` (${code})` : ""}.`,
         { cause: error },
       );
     }
-
-    throw new UpstreamError(`Could not reach ${host}.`, { cause: error });
   }
+}
+
+/**
+ * Only the host name is used in messages, so query strings are never
+ * copied into them.
+ */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "the source";
+  }
+}
+
+/**
+ * Find the Node error code behind a failed fetch, if there is one.
+ * fetch() reports connection problems as a generic TypeError whose
+ * `cause` holds the real error.
+ */
+function connectionErrorCode(error: unknown): string | undefined {
+  const cause =
+    error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+
+  /**
+   * When a host has several addresses, Node tries each one and reports
+   * the failures together in an AggregateError, whose `errors` hold
+   * the individual codes.
+   */
+  const nested =
+    typeof cause === "object" &&
+    cause !== null &&
+    Array.isArray((cause as { errors?: unknown }).errors)
+      ? ((cause as { errors: unknown[] }).errors as unknown[])
+      : [];
+
+  const candidates: unknown[] = [cause, ...nested, error];
+
+  for (const candidate of candidates) {
+    const code =
+      typeof candidate === "object" && candidate !== null
+        ? (candidate as { code?: unknown }).code
+        : undefined;
+
+    if (typeof code === "string" && /^[A-Z0-9_]{3,40}$/.test(code)) {
+      return code;
+    }
+  }
+
+  return undefined;
 }
 
 /**

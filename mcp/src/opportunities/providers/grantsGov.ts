@@ -14,7 +14,9 @@ import { fetchWithTimeout, readJsonBody } from "./http.js";
 
 import { UpstreamError } from "../error.js";
 
-import { TtlCache } from "./cache.js";
+import { TtlCache, type CacheResult } from "./cache.js";
+
+import { buildFreshness } from "../freshness.js";
 
 /**
  * Grants.gov's public REST API.
@@ -78,6 +80,14 @@ const DETAIL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DETAIL_STALE_ON_ERROR_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How long a grant's close date and status are reused. These can
+ * change (a grant closes), so they are kept for minutes, not hours.
+ */
+const DATES_CACHE_TTL_MS = 15 * 60 * 1000;
+
+const DATES_STALE_ON_ERROR_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Searches only show opportunities that are still useful to apply to:
  * upcoming (forecasted) and open (posted).
  */
@@ -90,6 +100,15 @@ const OPEN_STATUSES = "forecasted|posted";
 const ALL_STATUSES = "forecasted|posted|closed|archived";
 
 type JsonRecord = Record<string, unknown>;
+
+/**
+ * The dates and status Route reads from Grants.gov's search results.
+ */
+interface GrantDates {
+  closeDate?: string;
+  openDate?: string;
+  status?: string;
+}
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -172,6 +191,17 @@ export class GrantsGovProvider implements OpportunityProvider {
     maxEntries: 100,
   });
 
+  /**
+   * Close dates and statuses. Looking them up is a second request to
+   * Grants.gov, so repeat lookups of the same grant reuse the answer.
+   */
+  private readonly datesCache = new TtlCache<GrantDates>({
+    name: "Grants.gov dates",
+    ttlMs: DATES_CACHE_TTL_MS,
+    staleOnErrorMs: DATES_STALE_ON_ERROR_MS,
+    maxEntries: 200,
+  });
+
   canHandleUrl(url: string): boolean {
     return DETAIL_URL_PATTERN.test(url.trim());
   }
@@ -244,7 +274,7 @@ export class GrantsGovProvider implements OpportunityProvider {
       return null;
     }
 
-    const data = await this.detailCache.get(
+    const details = await this.detailCache.getWithInfo(
       opportunityId,
       () =>
         this.post(
@@ -257,6 +287,8 @@ export class GrantsGovProvider implements OpportunityProvider {
        */
       { cacheIf: (value) => value !== null },
     );
+
+    const data = details.value;
 
     if (!data) {
       return null;
@@ -278,34 +310,43 @@ export class GrantsGovProvider implements OpportunityProvider {
       "Unknown agency";
 
     /**
-     * Close date and status come from search2.
+     * Close date and status come from search2. If the lookup fails,
+     * the details are still returned, just without dates.
      */
-    let closeDate: string | undefined;
-    let openDate: string | undefined;
-    let status: string | undefined;
+    let dates: GrantDates = {};
+
+    let datesInfo: CacheResult<GrantDates> | undefined;
 
     if (number) {
       try {
-        const lookup = await this.post(SEARCH_API, {
-          rows: 5,
-          oppNum: number,
-          oppStatuses: ALL_STATUSES,
-        });
-
-        const hit = (Array.isArray(lookup?.oppHits) ? lookup.oppHits : []).find(
-          (candidate) =>
-            isRecord(candidate) && asString(candidate.id) === opportunityId,
+        datesInfo = await this.datesCache.getWithInfo(
+          opportunityId,
+          () => this.fetchDates(opportunityId, number),
+          /**
+           * An answer with no status means the grant was not found in
+           * the results, so it is not remembered.
+           */
+          { cacheIf: (value) => value.status !== undefined },
         );
 
-        if (isRecord(hit)) {
-          closeDate = toIsoDate(hit.closeDate);
-          openDate = toIsoDate(hit.openDate);
-          status = asString(hit.oppStatus);
-        }
+        dates = datesInfo.value;
       } catch {
         // Keep the details even when the date lookup fails.
       }
     }
+
+    const { closeDate, openDate, status } = dates;
+
+    /**
+     * The record and the dates are fetched separately, so the data is
+     * only as fresh as the older of the two.
+     */
+    const freshness = buildFreshness(
+      datesInfo
+        ? Math.min(details.storedAt, datesInfo.storedAt)
+        : details.storedAt,
+      details.stale || (datesInfo?.stale ?? false),
+    );
 
     const alns = Array.isArray(data.alns)
       ? data.alns
@@ -328,6 +369,7 @@ export class GrantsGovProvider implements OpportunityProvider {
       sourceUrl: FETCH_API,
       deadline: closeDate,
       metadata: {
+        freshness,
         opportunityNumber: number,
         agencyCode: asString(synopsis.agencyCode),
         status,
@@ -351,6 +393,36 @@ export class GrantsGovProvider implements OpportunityProvider {
         contactName: asString(synopsis.agencyContactName),
         contactEmail: asString(synopsis.agencyContactEmail),
       },
+    };
+  }
+
+  /**
+   * Look up one grant's close date, open date and status in the
+   * Grants.gov search results, using its opportunity number.
+   */
+  private async fetchDates(
+    opportunityId: string,
+    number: string,
+  ): Promise<GrantDates> {
+    const lookup = await this.post(SEARCH_API, {
+      rows: 5,
+      oppNum: number,
+      oppStatuses: ALL_STATUSES,
+    });
+
+    const hit = (Array.isArray(lookup?.oppHits) ? lookup.oppHits : []).find(
+      (candidate) =>
+        isRecord(candidate) && asString(candidate.id) === opportunityId,
+    );
+
+    if (!isRecord(hit)) {
+      return {};
+    }
+
+    return {
+      closeDate: toIsoDate(hit.closeDate),
+      openDate: toIsoDate(hit.openDate),
+      status: asString(hit.oppStatus),
     };
   }
 

@@ -1,5 +1,7 @@
 import { OPPORTUNITY_TYPES } from "../types.js";
 
+import type { Freshness } from "../freshness.js";
+
 import type { Opportunity, OpportunityType } from "../types.js";
 
 import type { OpportunityPreparationContext } from "../preparation/types.js";
@@ -111,6 +113,15 @@ export interface OpportunityProviderResult {
    * When omitted, the provider has no more results to return.
    */
   nextCursor?: string;
+
+  /**
+   * How fresh this provider's data is.
+   *
+   * Providers that keep data for a while (Remote OK's feed) set this.
+   * When it is omitted, the data was fetched live for this request and
+   * the Provider Manager reports it as just refreshed.
+   */
+  freshness?: Freshness;
 }
 
 /**

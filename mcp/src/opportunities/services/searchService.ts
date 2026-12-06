@@ -5,11 +5,14 @@ import { OPPORTUNITY_TYPES } from "../types.js";
 import type { Opportunity, OpportunityType } from "../types.js";
 
 import {
+  getSharedProviderManager,
   OpportunityProviderManager,
   type ProviderCursors,
 } from "../providers/manager.js";
 
 import type { OpportunitySearchParams } from "../providers/types.js";
+
+import type { Freshness } from "../freshness.js";
 
 import { DEFAULT_PROVIDER_LIMIT } from "../providers/types.js";
 
@@ -51,6 +54,22 @@ export interface OpportunitySearchResult {
    * opportunities from the other sources are still returned.
    */
   warnings?: string[];
+
+  /**
+   * How fresh each source's data is. Some sources are fetched live
+   * for every request and some are kept for a few minutes (see
+   * providers/cache.ts), so each entry says when Route last received
+   * the data and whether it is an older copy shown because a refresh
+   * failed.
+   */
+  freshness?: SourceFreshness[];
+}
+
+/**
+ * The freshness of one source's data.
+ */
+export interface SourceFreshness extends Freshness {
+  source: string;
 }
 
 /**
@@ -74,7 +93,7 @@ export interface OpportunitySearchResult {
  */
 export class OpportunitySearchService {
   constructor(
-    private readonly providerManager = new OpportunityProviderManager(),
+    private readonly providerManager: OpportunityProviderManager = getSharedProviderManager(),
   ) {}
 
   /**
@@ -305,10 +324,15 @@ export class OpportunitySearchService {
       (failure) => `Could not search ${failure.provider}: ${failure.message}`,
     );
 
+    const freshness: SourceFreshness[] = Object.entries(
+      providerResult.freshness,
+    ).map(([source, sourceFreshness]) => ({ source, ...sourceFreshness }));
+
     return {
       opportunities: finalResults,
       nextCursor,
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(freshness.length > 0 ? { freshness } : {}),
     };
   }
 }
