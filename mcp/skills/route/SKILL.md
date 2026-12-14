@@ -92,7 +92,7 @@ When asked to set up ROUTE:
 
 1. Inspect the project and the client's supported MCP configuration format.
 2. Determine whether a ROUTE server is already running.
-3. For the current local development setup, check the configured endpoint. The inspected entry point currently defaults to `http://localhost:3005/mcp`.
+3. For the current local development setup, check the configured endpoint. The inspected entry point currently defaults to `http://localhost:3005` (the root URL, with no path).
 4. Inspect the project's actual scripts before starting the server.
 5. Configure only a connection format supported by the target client.
 6. Verify connectivity using `health_check` when available.

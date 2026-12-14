@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   });
 
   const transport = new StreamableHTTPClientTransport(
-    new URL("http://localhost:3005/mcp"),
+    new URL("http://localhost:3005"),
   );
 
   try {

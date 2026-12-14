@@ -34,7 +34,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
  *
  * The MCP server must already be running before this test is executed.
  */
-const MCP_URL = "http://localhost:3005/mcp";
+const MCP_URL = "http://localhost:3005";
 
 /**
  * Extract a text content block from an MCP tool result.

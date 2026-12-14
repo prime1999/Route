@@ -47,7 +47,9 @@ import { createMcpServer } from "./server/mcpServer.js";
  *
  * During local development:
  *
- *     http://localhost:3005/mcp
+ *     http://localhost:3005
+ *
+ * The MCP endpoint is the root URL. There is no /mcp path.
  */
 const PORT = Number(process.env.PORT ?? 3005);
 
@@ -96,11 +98,11 @@ const httpServer = createServer(async (req, res) => {
    *
    * For example:
    *
-   *     /mcp
+   *     /
    *
    * becomes:
    *
-   *     http://localhost:3000/mcp
+   *     http://localhost:3000/
    */
   const url = new URL(
     req.url ?? "/",
@@ -130,13 +132,14 @@ const httpServer = createServer(async (req, res) => {
   /**
    * Route only the MCP endpoint through the MCP transport.
    *
-   * Route's MCP endpoint is deliberately kept simple:
+   * Route's MCP endpoint is deliberately kept simple: it is the
+   * server's root URL, with no path:
    *
-   *     /mcp
+   *     /
    *
    * Later, once deployed, it will be available through HTTPS.
    */
-  if (url.pathname !== "/mcp") {
+  if (url.pathname !== "/") {
     res.writeHead(404, {
       "Content-Type": "application/json",
     });
@@ -144,7 +147,7 @@ const httpServer = createServer(async (req, res) => {
     res.end(
       JSON.stringify({
         error: "Not Found",
-        message: "Route MCP endpoint is available at /mcp.",
+        message: "Route MCP endpoint is the root URL (no path).",
       }),
     );
 
@@ -362,7 +365,7 @@ Route MCP Server
 ========================================
 
 MCP endpoint:
-  http://localhost:${PORT}/mcp
+  http://localhost:${PORT}
 
 Transport:
   Streamable HTTP

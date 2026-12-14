@@ -25,7 +25,7 @@
  *
  * To test a deployed server instead of localhost:
  *
- *     MCP_URL=https://your-server/mcp npx tsx src/smoke.test.ts
+ *     MCP_URL=https://your-server npx tsx src/smoke.test.ts
  *
  * The script exits with code 1 if any check FAILS. A WARN means the
  * check could not be decided from the live data (for example, no jobs
@@ -36,7 +36,7 @@ import { pathToFileURL } from "node:url";
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
-const MCP_URL = process.env.MCP_URL ?? "http://localhost:3005/mcp";
+const MCP_URL = process.env.MCP_URL ?? "http://localhost:3005";
 
 /**
  * What to search for. Change these when the defaults return no jobs:
