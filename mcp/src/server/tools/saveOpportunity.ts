@@ -6,6 +6,8 @@ import { OpportunityService } from "../../opportunities/services/opportunityServ
 
 import { runTool } from "./toolErrors.js";
 
+import { requireHttpUrl, urlInput } from "./urlInput.js";
+
 /**
  * Register the save_opportunity MCP tool.
  *
@@ -69,7 +71,7 @@ export function registerSaveOpportunityTool(server: McpServer): void {
            * Route validates the URL at the MCP boundary before
            * passing it into the application service.
            */
-          url: z.url().describe("The URL of the opportunity to save."),
+          url: urlInput("The URL of the opportunity to save."),
 
           /**
            * Existing ROUTE agent identity.
@@ -130,8 +132,10 @@ export function registerSaveOpportunityTool(server: McpServer): void {
      * The MCP SDK validates the input against the Zod schema
      * before this handler executes.
      */
-    async ({ url, agentId, agentName }) =>
+    async ({ url: rawUrl, agentId, agentName }) =>
       runTool("save_opportunity", async () => {
+        const url = requireHttpUrl(rawUrl);
+
         /**
          * Pass the validated input directly to the application
          * service.

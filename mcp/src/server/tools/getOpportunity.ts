@@ -7,6 +7,8 @@ import { withUntrustedNotice } from "./untrustedNotice.js";
 
 import { runTool } from "./toolErrors.js";
 
+import { requireHttpUrl, urlInput } from "./urlInput.js";
+
 /**
  * Register the get_opportunity MCP tool.
  *
@@ -71,7 +73,7 @@ export function registerGetOpportunityTool(server: McpServer): void {
          * input is rejected at the MCP boundary before it reaches
          * the application service.
          */
-        url: z.url().describe("The URL of the opportunity to retrieve."),
+        url: urlInput("The URL of the opportunity to retrieve."),
       }),
     },
 
@@ -81,8 +83,10 @@ export function registerGetOpportunityTool(server: McpServer): void {
      * The MCP SDK has already validated the input against the Zod
      * schema before this handler runs.
      */
-    async ({ url }) =>
+    async ({ url: rawUrl }) =>
       runTool("get_opportunity", async () => {
+        const url = requireHttpUrl(rawUrl);
+
         /**
          * Ask the application service to retrieve the opportunity.
          *

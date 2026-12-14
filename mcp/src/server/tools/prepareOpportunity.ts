@@ -8,6 +8,8 @@ import { withUntrustedNotice } from "./untrustedNotice.js";
 
 import { runTool } from "./toolErrors.js";
 
+import { requireHttpUrl, urlInput } from "./urlInput.js";
+
 import { capSourceContent } from "./sourceContent.js";
 
 /**
@@ -85,7 +87,7 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
          * boundary so invalid input is rejected before it reaches
          * the application service.
          */
-        url: z.url().describe("The URL of the opportunity to prepare."),
+        url: urlInput("The URL of the opportunity to prepare."),
       }),
     },
 
@@ -95,8 +97,10 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
      * The MCP SDK has already validated the input against the
      * Zod schema before this handler runs.
      */
-    async ({ url }) =>
+    async ({ url: rawUrl }) =>
       runTool("prepare_opportunity", async () => {
+        const url = requireHttpUrl(rawUrl);
+
         /**
          * Ask the application service to prepare the opportunity.
          *
