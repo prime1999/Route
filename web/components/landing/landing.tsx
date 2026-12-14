@@ -3,30 +3,19 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import AgentWindow from "./agent-window";
+import FlowDiagram from "./flow-diagram";
+import FreshnessStack from "./freshness-stack";
+import Globe from "./globe";
 import "./landing.css";
 
 const GH = "https://github.com/prime1999/Route";
-const QUERY = "find remote AI hackathons closing this month";
+const QUERY = "find AI hackathons, remote jobs and open grants";
 
 const RESULTS: [string, string][] = [
-  ["Amazon Developer Hackathon", "Devpost · Deadline Oct 23"],
-  ["OpenCV AI Competition", "Devpost · Prize pool"],
+  ["Open Agentic Web Challenge", "Devpost · Deadline Jan 11"],
+  ["Tribal Colleges and Universities Program", "Grants.gov · Closes Jan 11"],
   ["Senior TypeScript Engineer", "RemoteOK · Remote"],
-];
-
-const LEFT = [
-  { n: "Claude", s: "MCP client", y: 20 },
-  { n: "Your agent", s: "Any MCP-compatible app", y: 50 },
-  { n: "IDE agents", s: "Developer workflows", y: 80 },
-];
-
-const RIGHT = [
-  { n: "Devpost", s: "Hackathons", live: true },
-  { n: "RemoteOK", s: "Remote jobs", live: true },
-  { n: "LinkedIn", s: "Jobs", live: false },
-  { n: "DoraHacks", s: "Hackathons", live: false },
-  { n: "Grants.gov", s: "Grants", live: false },
-  { n: "Opportunity Desk", s: "Scholarships", live: false },
 ];
 
 const LIFECYCLE = [
@@ -34,14 +23,14 @@ const LIFECYCLE = [
     n: "01",
     title: "Discover",
     description:
-      "Search supported sources and get normalized, structured results.",
+      "Search jobs, hackathons and grants across sources and get normalized, structured results.",
     future: false,
   },
   {
     n: "02",
     title: "Understand",
     description:
-      "Pull the description, deadline, prize, location and source for any opportunity.",
+      "Pull the description, deadline, prize or award, location and source for any opportunity. Every response says how fresh its data is.",
     future: false,
   },
   {
@@ -60,13 +49,20 @@ const LIFECYCLE = [
   },
   {
     n: "05",
+    title: "Match",
+    description:
+      "Check opportunities against a person's skills, location and preferences, and explain why they fit. Coming soon.",
+    future: true,
+  },
+  {
+    n: "06",
     title: "Act",
     description:
       "Draft applications and plan projects with opportunity context. Coming soon.",
     future: true,
   },
   {
-    n: "06",
+    n: "07",
     title: "Track",
     description:
       "Follow deadlines, progress and updates in one place. Coming soon.",
@@ -77,8 +73,8 @@ const LIFECYCLE = [
 const CATEGORIES = [
   { name: "Jobs", live: true },
   { name: "Hackathons", live: true },
+  { name: "Grants", live: true },
   { name: "Scholarships", live: false },
-  { name: "Grants", live: false },
   { name: "Fellowships", live: false },
   { name: "Internships", live: false },
   { name: "Accelerators", live: false },
@@ -143,6 +139,7 @@ export default function Landing() {
   const [typed, setTyped] = useState("");
   const [shown, setShown] = useState(0);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [showPill, setShowPill] = useState(false);
 
   // Typing animation and sample search results.
   useEffect(() => {
@@ -212,6 +209,12 @@ export default function Landing() {
         );
 
         setShowBackToTop(currentScroll > viewportHeight * 0.5);
+
+        // The floating demo link shows after the hero and hides near the footer.
+        setShowPill(
+          currentScroll > viewportHeight * 0.6 &&
+            documentHeight - (currentScroll + viewportHeight) > 320,
+        );
 
         if (graph) {
           const rect = graph.getBoundingClientRect();
@@ -427,6 +430,7 @@ export default function Landing() {
         <nav aria-label="Main navigation">
           <a href="#how">How it works</a>
           <a href="#graph">Architecture</a>
+          <a href="#agents">Agents</a>
           <a href="#tools">Tools</a>
           <a href="#cats">Roadmap</a>
         </nav>
@@ -453,9 +457,9 @@ export default function Landing() {
           </h1>
 
           <p {...reveal(0.2)} className="sub">
-            ROUTE gives AI assistants structured access to opportunities across
-            different sources. Discover, understand, save and prepare through
-            one open-source infrastructure layer.
+            ROUTE lets an AI agent find opportunities across sources, read the
+            details, prepare for them and keep track of what it saved. Jobs,
+            hackathons and grants today, through one open-source MCP layer.
           </p>
 
           <div
@@ -519,6 +523,8 @@ export default function Landing() {
                 "Agent agnostic",
                 "Devpost",
                 "RemoteOK",
+                "Grants.gov",
+                "Fresh, source-backed data",
                 "More providers soon",
                 "Provider independent",
                 "Streamable HTTP",
@@ -531,7 +537,7 @@ export default function Landing() {
           </div>
         </div>
 
-        {/* ARCHITECTURE */}
+        {/* ARCHITECTURE: sources feed ROUTE, which returns structured results */}
         <section className="s wrap" id="graph">
           <div {...reveal()} className="eyebrow">
             Architecture
@@ -544,126 +550,96 @@ export default function Landing() {
 
           <p {...reveal(0.2)} className="lead">
             Providers normalize messy platforms into a single opportunity model.
-            Your agent only ever speaks MCP. Devpost and RemoteOK are live; more
-            providers can plug in next.
+            Your agent only ever speaks MCP. Devpost, RemoteOK and Grants.gov
+            are live; more providers can plug in next.
           </p>
 
-          <div className="graph">
-            <svg
-              viewBox="0 0 1000 560"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              {RIGHT.map((provider, index) => {
-                const y = (10 + index * 16) * 5.6;
+          <div {...reveal(0.3)}>
+            <FlowDiagram />
+          </div>
 
-                const path = `M860 ${y} C 700 ${y}, 640 280, 500 280`;
+          <p className="fl-note">
+            Example results. Sources are fetched live and some are kept for a
+            few minutes, and every response says how fresh it is.
+          </p>
+        </section>
 
-                return (
-                  <g key={provider.n}>
-                    <path
-                      className={`th ${provider.live ? "" : "dash"}`}
-                      d={path}
-                    />
+        {/* FEATURES */}
+        <section className="s wrap" id="features">
+          <div className="lt-grid">
+            <article {...reveal()} className="lt-card">
+              <span className="lt-label">Fresh data</span>
+              <h3>
+                Know how fresh <span>every result is</span>
+              </h3>
+              <p>
+                Each response says when a source was last refreshed, and flags
+                an older copy when a refresh fails.
+              </p>
+              <FreshnessStack />
+            </article>
 
-                    {provider.live && (
-                      <path
-                        className="gl"
-                        d={path}
-                        style={{
-                          animationDelay: `${-index * 1.1}s`,
-                        }}
-                      />
-                    )}
-                  </g>
-                );
-              })}
+            <article {...reveal(0.1)} className="lt-card">
+              <span className="lt-label">Location rules</span>
+              <h3>
+                See where it’s <span>open to you</span>
+              </h3>
+              <p>
+                Listings keep their location rules, so an agent can tell a
+                worldwide remote job from one limited to a single country.
+              </p>
+              <Globe />
+            </article>
+          </div>
+        </section>
 
-              {LEFT.map((agent, index) => {
-                const y = agent.y * 5.6;
+        {/* AGENTS */}
+        <section className="s wrap" id="agents">
+          <div {...reveal()} className="lt-card lt-agents">
+            <span className="lt-label">Agents</span>
+            <h3 className="center">
+              Plug ROUTE into <span>your agent with MCP</span>
+            </h3>
 
-                const path = `M500 280 C 360 280, 300 ${y}, 140 ${y}`;
-
-                return (
-                  <g key={agent.n}>
-                    <path className="th" d={path} />
-
-                    <path
-                      className="gl"
-                      d={path}
-                      style={{
-                        animationDelay: `${-index * 0.9 - 0.5}s`,
-                      }}
-                    />
-                  </g>
-                );
-              })}
-            </svg>
-
-            <i className="orbit" />
-            <i className="orbit o2" />
-
-            <div
-              className="node core"
-              style={{
-                left: "50%",
-                top: "50%",
-              }}
-            >
-              <b>ROUTE MCP server</b>
-
-              <span>Tools · services · providers</span>
-
-              <br />
-
-              {["search", "get", "prepare", "save"].map((tool) => (
-                <span key={tool} className="chip">
-                  {tool}
+            <div className="ag-icons" aria-label="Works with any MCP-compatible agent">
+              <div>
+                <span>
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
+                  </svg>
                 </span>
-              ))}
+                <small>Assistants</small>
+              </div>
+              <div>
+                <span>
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" />
+                  </svg>
+                </span>
+                <small>IDE agents</small>
+              </div>
+              <div>
+                <span>
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 6l6 6-6 6M12 18h8" />
+                  </svg>
+                </span>
+                <small>CLI agents</small>
+              </div>
+              <div>
+                <span>
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="4" y="4" width="7" height="7" rx="1.5" />
+                    <rect x="13" y="4" width="7" height="7" rx="1.5" />
+                    <rect x="4" y="13" width="7" height="7" rx="1.5" />
+                    <rect x="13" y="13" width="7" height="7" rx="1.5" />
+                  </svg>
+                </span>
+                <small>Your own app</small>
+              </div>
             </div>
 
-            {LEFT.map((agent) => (
-              <div
-                key={agent.n}
-                className="node l"
-                style={{
-                  left: "14%",
-                  top: `${agent.y}%`,
-                }}
-              >
-                <b>{agent.n}</b>
-                <span>{agent.s}</span>
-              </div>
-            ))}
-
-            {RIGHT.map((provider, index) => (
-              <div
-                key={provider.n}
-                className={`node r ${provider.live ? "" : "soon"}`}
-                style={{
-                  left: "86%",
-                  top: `${10 + index * 16}%`,
-                  animationDelay: `${-index}s`,
-                }}
-              >
-                {provider.live ? (
-                  <>
-                    <b>{provider.n}</b>
-                    <span>{provider.s} · Live</span>
-                  </>
-                ) : (
-                  <>
-                    <i className="ico">{provider.n[0]}</i>
-
-                    <div>
-                      <b>{provider.n}</b>
-                      <span>{provider.s} · Planned</span>
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
+            <AgentWindow />
           </div>
         </section>
 
@@ -680,7 +656,7 @@ export default function Landing() {
               </h2>
 
               <p {...reveal(0.2)} className="lead">
-                Four capabilities ship today. Two more are on the way.
+                Four capabilities ship today. Three more are on the way.
               </p>
             </div>
 
@@ -707,7 +683,7 @@ export default function Landing() {
         <section className="s wrap">
           <div className="stats" {...reveal()}>
             <div>
-              <Counter to={2} />
+              <Counter to={3} />
               <small>Live categories</small>
             </div>
 
@@ -717,7 +693,7 @@ export default function Landing() {
             </div>
 
             <div>
-              <Counter to={2} />
+              <Counter to={3} />
               <small>Source providers</small>
             </div>
 
@@ -742,8 +718,9 @@ export default function Landing() {
             <em>// an agent discovering and preparing for a hackathon</em>
             <br />
             <span>await</span> route.
-            <span>search_opportunities</span>({"{"} query:{" "}
-            <span>"AI hackathon"</span> {"}"})
+            <span>search_opportunities</span>({"{"} keyword:{" "}
+            <span>"AI"</span>, type: <span>"hackathon"</span> {"}"}){" "}
+            <em>// results say how fresh each source is</em>
             <br />
             <span>await</span> route.
             <span>get_opportunity</span>({"{"} url {"}"})
@@ -764,7 +741,7 @@ export default function Landing() {
           </div>
 
           <h2 {...reveal(0.1)}>
-            Starting with jobs and hackathons.{" "}
+            Jobs, hackathons and grants today.{" "}
             <span className="serif">Built for everything else.</span>
           </h2>
 
@@ -829,6 +806,31 @@ export default function Landing() {
           </div>
         </section>
       </main>
+
+      {/* FLOATING DEMO LINK */}
+      <Link
+        href="/demo"
+        className={`pill ${showPill ? "on" : ""}`}
+        aria-label="Try the ROUTE demo"
+        aria-hidden={!showPill}
+        tabIndex={showPill ? 0 : -1}
+      >
+        <span className="pill-faces" aria-hidden="true">
+          <span>
+            <img src="/route-logo.svg" alt="" />
+          </span>
+          <span className="alt">AI</span>
+        </span>
+        <span className="pill-text">
+          <b>Try the demo</b>
+          <small>Live in your browser</small>
+        </span>
+        <span className="pill-go" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 17L17 7M8 7h9v9" />
+          </svg>
+        </span>
+      </Link>
 
       {/* BACK TO TOP */}
       <button

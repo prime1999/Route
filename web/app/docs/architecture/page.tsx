@@ -129,7 +129,7 @@ const systemLayers = [
 const dataModel = [
   ["id", "Identifies the normalized opportunity."],
   ["title", "The opportunity's displayed title."],
-  ["type", "The current category, such as job or hackathon."],
+  ["type", "The current category: job, hackathon or grant."],
   ["organization", "The organization associated with it."],
   ["description", "Available descriptive information."],
   ["url", "The opportunity's canonical destination."],
@@ -420,12 +420,20 @@ function ArchitecturePanel() {
 
       <PanelBlock label="Providers">
         <div className="flex flex-wrap gap-1.5">
-          {["Remote OK", "Devpost"].map((l, i) => (
+          {["Remote OK", "Devpost", "Grants.gov"].map((l, i) => (
             <span
               key={l}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] px-2 py-0.5 text-[11px] text-white/70"
             >
-              <Dot className={i === 0 ? "bg-blue-400" : "bg-violet-400"} />
+              <Dot
+                className={
+                  i === 0
+                    ? "bg-blue-400"
+                    : i === 1
+                      ? "bg-violet-400"
+                      : "bg-emerald-400"
+                }
+              />
               {l}
             </span>
           ))}

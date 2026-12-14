@@ -15,6 +15,7 @@ import {
   ExternalLink,
   FileText,
   Globe2,
+  Landmark,
   Layers3,
   LoaderCircle,
   MapPin,
@@ -33,6 +34,15 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
+import { formatDeadline } from "@/lib/route-response";
+import type {
+  FreshnessInfo,
+  SourceFreshness,
+  SourceWarning,
+} from "@/lib/route-response";
+import { applyChatEvent, formatElapsed } from "@/lib/chat-progress";
+import type { ChatEvent, ProgressStep } from "@/lib/chat-progress";
+import { readNdjson } from "@/lib/ndjson";
 
 type ToolActivity = {
   name: string;
@@ -54,13 +64,49 @@ type OpportunityCard = {
   remote?: boolean;
 };
 
+type OpportunityDetails = {
+  description: string;
+  truncated?: boolean;
+  freshness: FreshnessInfo | null;
+};
+
+type DetailsState = {
+  status: "loading" | "ready" | "error";
+  data?: OpportunityDetails;
+  error?: string;
+};
+
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   activities?: ToolActivity[];
   opportunities?: OpportunityCard[];
+  /** How old each source's data is (from ROUTE's search results). */
+  freshness?: SourceFreshness[];
+  /** Sources that could not be searched this time. */
+  warnings?: SourceWarning[];
 };
+
+/**
+ * ROUTE returns up to 10 results per source, so a search across jobs,
+ * hackathons and grants can be long. Show the first few and let the
+ * person expand the rest.
+ */
+const VISIBLE_RESULTS = 6;
+
+function typeKind(type?: string): "job" | "grant" | "hackathon" {
+  const value = type?.toLowerCase();
+  if (value === "job") return "job";
+  if (value === "grant") return "grant";
+  return "hackathon";
+}
+
+/** "3 minutes" becomes "3 minutes ago"; "just now" stays as it is. */
+function freshnessText(item: { age: string; stale: boolean }) {
+  if (item.stale) return `older copy, ${item.age} old`;
+  return item.age === "just now" ? "just now" : `${item.age} ago`;
+}
 
 type ToolInfo = { name: string; description?: string };
 
@@ -106,6 +152,13 @@ export default function Home() {
   const [notice, setNotice] = useState("");
   const [savingUrls, setSavingUrls] = useState<string[]>([]);
   const [savedUrls, setSavedUrls] = useState<string[]>([]);
+  const [openDetails, setOpenDetails] = useState<string[]>([]);
+  const [details, setDetails] = useState<Record<string, DetailsState>>({});
+  const [expandedLists, setExpandedLists] = useState<string[]>([]);
+  // What ROUTE is doing right now, streamed from /api/chat while it works.
+  const [progress, setProgress] = useState<ProgressStep[]>([]);
+  const [now, setNow] = useState(0);
+  const startedAtRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -154,7 +207,15 @@ export default function Home() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, busy]);
+  }, [messages, busy, progress.length]);
+
+  // While a request is running, tick so the elapsed times keep counting.
+  useEffect(() => {
+    if (!busy) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
   async function sendMessage(value = input) {
     const text = value.trim();
@@ -164,6 +225,18 @@ export default function Home() {
     const nextMessages = [...messages, userMessage];
     setMessages(nextMessages);
     setInput("");
+    startedAtRef.current = Date.now();
+    // Show something straight away, before the server has replied.
+    setProgress([
+      {
+        id: "thinking-start",
+        kind: "thinking",
+        label: "Thinking",
+        detail: "Sending your message",
+        status: "running",
+        startedAt: startedAtRef.current,
+      },
+    ]);
     setBusy(true);
 
     try {
@@ -177,11 +250,40 @@ export default function Home() {
           })),
         }),
       });
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.error || "The assistant couldn't complete that request.",
-        );
+      let data: any;
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("ndjson") && response.body) {
+        // The server streams progress events while it works, then one
+        // final "result" (or "error") event.
+        const outcome: { event: ChatEvent | null } = { event: null };
+        await readNdjson(response.body, (raw) => {
+          const event = raw as ChatEvent;
+          if (!event || typeof event !== "object" || !("type" in event)) return;
+          if (event.type === "result" || event.type === "error") {
+            outcome.event = event;
+          }
+          setProgress((steps) => applyChatEvent(steps, event, Date.now()));
+        });
+        const last = outcome.event;
+        if (!last) {
+          throw new Error(
+            "The connection closed before ROUTE finished. Please try again.",
+          );
+        }
+        if (last.type === "error") {
+          throw new Error(
+            last.error || "The assistant couldn't complete that request.",
+          );
+        }
+        data = last;
+      } else {
+        // Plain JSON: a request the server turned away before starting.
+        data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(
+            data.error || "The assistant couldn't complete that request.",
+          );
+        }
       }
       const answer: ChatMessage = {
         id: id(),
@@ -191,6 +293,8 @@ export default function Home() {
           "I couldn't find a clear answer from the available opportunity data.",
         activities: data.activities ?? [],
         opportunities: data.opportunities ?? [],
+        freshness: data.freshness ?? [],
+        warnings: data.warnings ?? [],
       };
       setMessages((current) => [...current, answer]);
       if (
@@ -216,6 +320,7 @@ export default function Home() {
       ]);
     } finally {
       setBusy(false);
+      setProgress([]);
       inputRef.current?.focus();
     }
   }
@@ -322,6 +427,97 @@ export default function Home() {
     }
   }
 
+  /**
+   * Search results only carry a short description preview. Opening a
+   * result asks ROUTE for the full details (its get_opportunity tool)
+   * through /api/opportunity.
+   */
+  async function toggleDetails(opportunity: OpportunityCard) {
+    const key = opportunity.url;
+
+    if (openDetails.includes(key)) {
+      setOpenDetails((current) => current.filter((url) => url !== key));
+      return;
+    }
+
+    setOpenDetails((current) => [...current, key]);
+
+    const existing = details[key];
+    if (existing && existing.status !== "error") return;
+
+    setDetails((current) => ({ ...current, [key]: { status: "loading" } }));
+
+    try {
+      const response = await fetch("/api/opportunity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: key }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "ROUTE could not load the details.");
+      }
+      setDetails((current) => ({
+        ...current,
+        [key]: {
+          status: "ready",
+          data: {
+            description: data.opportunity?.description ?? "",
+            truncated: Boolean(data.opportunity?.truncated),
+            freshness: data.opportunity?.freshness ?? null,
+          },
+        },
+      }));
+    } catch (error) {
+      setDetails((current) => ({
+        ...current,
+        [key]: {
+          status: "error",
+          error:
+            error instanceof Error
+              ? error.message
+              : "ROUTE could not load the details.",
+        },
+      }));
+    }
+  }
+
+  function renderDetails(opportunity: OpportunityCard) {
+    const state = details[opportunity.url];
+
+    if (!state || state.status === "loading") {
+      return (
+        <p className="details-loading">
+          <LoaderCircle size={13} className="spin" /> Loading the full details
+          from ROUTE…
+        </p>
+      );
+    }
+
+    if (state.status === "error") {
+      return <p className="details-error">{state.error}</p>;
+    }
+
+    const data = state.data;
+
+    return (
+      <>
+        <div className="details-body">
+          {data?.description ||
+            "ROUTE has no longer description for this one. Use View source for the full page."}
+        </div>
+        <div className="details-note">
+          {data?.truncated && <span>Shortened here. View source for all of it.</span>}
+          {data?.freshness && (
+            <span>
+              Details from ROUTE · {freshnessText(data.freshness)}
+            </span>
+          )}
+        </div>
+      </>
+    );
+  }
+
   function newConversation() {
     window.speechSynthesis?.cancel?.();
     setMessages([]);
@@ -400,6 +596,21 @@ export default function Home() {
             <span>
               <b>Discover jobs</b>
               <small>Search across sources</small>
+            </span>
+          </button>
+          <button
+            onClick={() =>
+              void sendMessage(
+                "Find US federal grants for education or technology projects. Show the agency and the closing date.",
+              )
+            }
+          >
+            <span className="workflow-icon violet">
+              <Landmark size={15} />
+            </span>
+            <span>
+              <b>Discover grants</b>
+              <small>Federal funding</small>
             </span>
           </button>
           <button
@@ -541,7 +752,7 @@ export default function Home() {
                         <b>{title}</b>
                         <small>
                           {title === "Find opportunities"
-                            ? "Jobs, hackathons and more"
+                            ? "Jobs, hackathons and grants"
                             : title === "Understand the rules"
                               ? "Get the details that matter"
                               : "Return to what you saved"}
@@ -643,6 +854,46 @@ export default function Home() {
                           </span>
                         </div>
                         <div className="message-content">{message.content}</div>
+                        {message.warnings?.length ? (
+                          <div className="source-warnings" role="status">
+                            {message.warnings.map((warning) => (
+                              <div
+                                className="source-warning"
+                                key={`${warning.source}-${warning.detail}`}
+                              >
+                                <CircleHelp size={13} />
+                                <span>
+                                  <b>{warning.label} couldn’t be searched</b>
+                                  <small>
+                                    Results from the other sources are shown,
+                                    so this list may be incomplete.{" "}
+                                    {warning.detail}
+                                  </small>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                        {message.freshness?.length ? (
+                          <div
+                            className="source-freshness"
+                            aria-label="How fresh the data is"
+                          >
+                            <span className="freshness-title">
+                              DATA FRESHNESS
+                            </span>
+                            {message.freshness.map((item) => (
+                              <span
+                                className={`freshness-chip${item.stale ? " stale" : ""}`}
+                                key={item.source}
+                                title={`Refreshed ${new Date(item.refreshedAt).toLocaleString()}`}
+                              >
+                                <i />
+                                {item.label} · {freshnessText(item)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                         {message.opportunities?.length ? (
                           <div className="opportunity-results">
                             <div className="results-label">
@@ -651,18 +902,23 @@ export default function Home() {
                                 {message.opportunities.length} results
                               </span>
                             </div>
-                            {message.opportunities.map((opportunity) => (
+                            {(expandedLists.includes(message.id)
+                              ? message.opportunities
+                              : message.opportunities.slice(0, VISIBLE_RESULTS)
+                            ).map((opportunity) => (
                               <article
                                 className="opportunity-card"
                                 key={opportunity.url}
                               >
                                 <div className="opportunity-card-top">
                                   <span
-                                    className={`opportunity-type ${opportunity.type?.toLowerCase() === "job" ? "job" : "hackathon"}`}
+                                    className={`opportunity-type ${typeKind(opportunity.type)}`}
                                   >
-                                    {opportunity.type?.toLowerCase() ===
-                                    "job" ? (
+                                    {typeKind(opportunity.type) === "job" ? (
                                       <BriefcaseBusiness size={12} />
+                                    ) : typeKind(opportunity.type) ===
+                                      "grant" ? (
+                                      <Landmark size={12} />
                                     ) : (
                                       <Compass size={12} />
                                     )}
@@ -691,7 +947,7 @@ export default function Home() {
                                   {opportunity.deadline && (
                                     <span>
                                       <CalendarDays size={12} />{" "}
-                                      {opportunity.deadline}
+                                      {formatDeadline(opportunity.deadline)}
                                     </span>
                                   )}
                                   {opportunity.location && (
@@ -720,6 +976,27 @@ export default function Home() {
                                     View source <ExternalLink size={12} />
                                   </a>
                                   <button
+                                    className="details-toggle"
+                                    onClick={() =>
+                                      void toggleDetails(opportunity)
+                                    }
+                                    aria-expanded={openDetails.includes(
+                                      opportunity.url,
+                                    )}
+                                  >
+                                    <ChevronDown
+                                      size={13}
+                                      className={
+                                        openDetails.includes(opportunity.url)
+                                          ? "flip"
+                                          : ""
+                                      }
+                                    />
+                                    {openDetails.includes(opportunity.url)
+                                      ? "Hide details"
+                                      : "Details"}
+                                  </button>
+                                  <button
                                     onClick={() =>
                                       void saveOpportunity(opportunity)
                                     }
@@ -745,8 +1022,31 @@ export default function Home() {
                                         : "Save"}
                                   </button>
                                 </div>
+                                {openDetails.includes(opportunity.url) && (
+                                  <div className="opportunity-details">
+                                    {renderDetails(opportunity)}
+                                  </div>
+                                )}
                               </article>
                             ))}
+                            {message.opportunities.length > VISIBLE_RESULTS && (
+                              <button
+                                className="results-more"
+                                onClick={() =>
+                                  setExpandedLists((current) =>
+                                    current.includes(message.id)
+                                      ? current.filter(
+                                          (listId) => listId !== message.id,
+                                        )
+                                      : [...current, message.id],
+                                  )
+                                }
+                              >
+                                {expandedLists.includes(message.id)
+                                  ? "Show fewer"
+                                  : `Show all ${message.opportunities.length} results`}
+                              </button>
+                            )}
                           </div>
                         ) : null}
                         {message.activities?.length ? (
@@ -796,18 +1096,44 @@ export default function Home() {
                       <div className="message-body">
                         <div className="message-meta">
                           <b>ROUTE</b>
-                          <span>Working on it</span>
-                        </div>
-                        <div className="thinking-state">
-                          <span className="thinking-dots">
-                            <i />
-                            <i />
-                            <i />
-                          </span>
                           <span>
-                            Checking opportunity sources and calling tools…
+                            Working on it ·{" "}
+                            {formatElapsed(now - startedAtRef.current)}
                           </span>
                         </div>
+                        <ol
+                          className="progress-steps"
+                          aria-live="polite"
+                          aria-label="What ROUTE is doing"
+                        >
+                          {progress.map((step) => (
+                            <li
+                              className={`progress-step ${step.status}`}
+                              key={step.id}
+                            >
+                              <span className="progress-icon" aria-hidden="true">
+                                {step.status === "running" ? (
+                                  <LoaderCircle size={13} className="spin" />
+                                ) : step.status === "error" ? (
+                                  <X size={13} />
+                                ) : (
+                                  <Check size={13} />
+                                )}
+                              </span>
+                              <span className="progress-text">
+                                <b>{step.label}</b>
+                                {step.detail ? <small>{step.detail}</small> : null}
+                              </span>
+                              <span className="progress-time">
+                                {formatElapsed(
+                                  step.status === "running"
+                                    ? now - step.startedAt
+                                    : step.durationMs,
+                                )}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
                       </div>
                     </article>
                   )}

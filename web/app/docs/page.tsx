@@ -29,8 +29,8 @@ const lifecycle = [
     title: "Discover",
     status: "Implemented",
     description:
-      "Search supported opportunity sources and receive structured, normalized results that agents can work with.",
-    example: '"Find remote jobs and upcoming hackathons."',
+      "Search jobs, hackathons and grants across supported sources and receive structured, normalized results that agents can work with. Each source returns up to 10 results by default, and every response says how fresh its data is.",
+    example: '"Find remote jobs, upcoming hackathons and open grants."',
     icon: Search,
     implemented: true,
   },
@@ -39,7 +39,7 @@ const lifecycle = [
     title: "Understand",
     status: "Implemented",
     description:
-      "Retrieve an opportunity's details, including its description, organization, deadline, location, source, and other available information.",
+      "Retrieve an opportunity's details, including its full description, organization, deadline, location, source, and other available information. Search results carry only a short description preview, so agents call get_opportunity for the full text.",
     example: '"Tell me more about this opportunity."',
     icon: FileText,
     implemented: true,
@@ -125,13 +125,13 @@ const opportunityCategories = [
     current: true,
   },
   {
-    title: "Scholarships",
-    description: "Funding opportunities for education.",
-    current: false,
-  },
-  {
     title: "Grants",
     description: "Funding for projects, research, and initiatives.",
+    current: true,
+  },
+  {
+    title: "Scholarships",
+    description: "Funding opportunities for education.",
     current: false,
   },
   {
@@ -647,6 +647,7 @@ export default function DocsIntroductionPage() {
                     {[
                       { name: "Remote OK", note: "Job opportunity source" },
                       { name: "Devpost", note: "Hackathon opportunity source" },
+                      { name: "Grants.gov", note: "Grant opportunity source" },
                     ].map((p) => (
                       <div
                         key={p.name}
@@ -765,7 +766,7 @@ export default function DocsIntroductionPage() {
             <Section
               id="opportunity-coverage"
               title="Opportunity coverage"
-              meta="9 categories · 2 in initial scope"
+              meta="9 categories · 3 in initial scope"
             >
               <Heading>
                 One infrastructure layer. Many kinds of opportunities.
@@ -773,7 +774,7 @@ export default function DocsIntroductionPage() {
               <Lead>
                 ROUTE is designed to support a broad range of opportunities
                 through a consistent interface. The initial implementation
-                focuses on jobs and hackathons, with an architecture designed to
+                focuses on jobs, hackathons and grants, with an architecture designed to
                 accommodate additional categories and providers over time.
               </Lead>
 
@@ -800,7 +801,7 @@ export default function DocsIntroductionPage() {
               </div>
 
               <p className="mt-3 text-[11px] leading-5 text-white/30">
-                Categories beyond jobs and hackathons represent the broader
+                Categories beyond jobs, hackathons and grants represent the broader
                 vision. Their availability will depend on the providers
                 implemented.
               </p>

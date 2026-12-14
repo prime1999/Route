@@ -22,7 +22,8 @@
  *     ↓
  *   Opportunity Providers
  *     ├── RemoteOK
- *     └── Devpost
+ *     ├── Devpost
+ *     └── Grants.gov
  *
  * Strands is part of the DEMO application.
  *
@@ -55,6 +56,8 @@ import { Agent, McpClient } from "@strands-agents/sdk";
 
 import { OpenAIModel } from "@strands-agents/sdk/models/openai";
 
+import { readGroqKeys } from "./groq-keys";
+
 /**
  * The URL of the Route MCP server.
  *
@@ -85,7 +88,7 @@ const ROUTE_MCP_URL = process.env.ROUTE_MCP_URL;
  * developing the demo and lets Strands manage the MCP client's
  * lifecycle for each agent instance.
  */
-export function createRouteAgent(): Agent {
+export function createRouteAgent(options?: { apiKey?: string }): Agent {
   /**
    * Fail early if the Route MCP endpoint has not been configured.
    *
@@ -128,7 +131,9 @@ export function createRouteAgent(): Agent {
    * The model ID can also be changed later if we decide that another
    * Groq model is more appropriate for the final demo.
    */
-  const groqApiKey = process.env.GROQ_API_KEY;
+  // The caller can pass the key to use (the chat route does, so it can fall
+  // back to another key). Without one, the primary key is used.
+  const groqApiKey = options?.apiKey ?? readGroqKeys()[0];
   if (!groqApiKey) {
     throw new Error(
       "GROQ_API_KEY is not configured. Add it to web/.env.local; never expose it with a NEXT_PUBLIC_ variable.",
@@ -160,15 +165,19 @@ export function createRouteAgent(): Agent {
    *   - communicating the result naturally
    */
 
-  const systemPrompt = `You are Route's conversational opportunity assistant (jobs and hackathons). You are a voice-style assistant: reply in a few short, natural sentences. Never paste raw JSON.
+  const systemPrompt = `You are Route's conversational opportunity assistant (jobs, hackathons and grants). You are a voice-style assistant: reply in a few short, natural sentences. Never paste raw JSON.
 
 TOOLS (use them for every opportunity fact; never invent deadlines, prizes, URLs, eligibility or requirements):
-- search_opportunities: find jobs/hackathons or locate one by name. Only pass parameters you need; omit the rest (never pass null).
-- get_opportunity: details for one opportunity. Pass the exact URL.
+- search_opportunities: find jobs, hackathons or grants, or locate one by name. Only pass parameters you need; omit the rest (never pass null). Each source returns up to 10 results by default, so pass limit 5 unless the user asks for more. Descriptions in results are short previews.
+- get_opportunity: the full details for one opportunity. Pass the exact URL.
 - prepare_opportunity: rules, eligibility, dates, submission and requirements. Use only when the user needs preparation info, not for basic details.
 - get_saved_opportunities: list saved items.
 
 WORKFLOW: for a named opportunity, search_opportunities, then get_opportunity with the exact "url" from the results, then prepare_opportunity (same URL) only if preparation info is needed. If the user gives a URL, skip search and call get_opportunity directly.
+
+FRESHNESS AND WARNINGS: search results include a freshness list that says how old each source's data is, and a warnings list when a source could not be searched. If there is a warning, tell the user briefly that results from that source may be missing. If a source is marked stale, say its data may be a little out of date. Otherwise don't mention freshness.
+
+GRANTS: Grants.gov lists US federal funding, and many grants are limited to certain applicants. Never tell the user they are eligible; tell them to check the grant's official page.
 
 URLs are opaque: pass them exactly as returned or given, as plain text (no Markdown, no edits, never guessed).
 

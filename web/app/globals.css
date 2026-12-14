@@ -1966,3 +1966,209 @@ body {
     display: none;
   }
 }
+
+/* ---------- Grants, data freshness, source warnings and details ---------- */
+
+.opportunity-type.grant {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  color: #e6e6e6;
+}
+
+.source-warnings {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.source-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  color: #c8c8c8;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.source-warning svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #e0e0e0;
+}
+.source-warning b {
+  display: block;
+  font-weight: 500;
+  color: #ededed;
+}
+.source-warning small {
+  display: block;
+  color: #8f8f8f;
+  font-size: 9px;
+}
+
+.source-freshness {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 9px;
+}
+.freshness-title {
+  margin-right: 2px;
+  color: #6f6f6f;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+}
+.freshness-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #b4b4b4;
+}
+.freshness-chip i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #d9d9d9;
+}
+.freshness-chip.stale {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #d2d2d2;
+}
+.freshness-chip.stale i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px #d9d9d9;
+}
+
+.details-toggle svg {
+  transition: transform 0.18s;
+}
+.details-toggle svg.flip {
+  transform: rotate(180deg);
+}
+.opportunity-details {
+  margin-top: 9px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.details-body {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 6px;
+  color: #a8a8a8;
+  font-size: 10px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.details-note {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: #7f7f7f;
+  font-size: 9px;
+}
+.details-loading,
+.details-error {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #9a9a9a;
+  font-size: 10px;
+}
+.details-error {
+  color: #d0d0d0;
+}
+
+.results-more {
+  align-self: flex-start;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #cfcfcf;
+  cursor: pointer;
+  font-size: 10px;
+  padding: 7px 11px;
+}
+.results-more:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+/* ---------- Live progress while the assistant works ---------- */
+
+.progress-steps {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.progress-step {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 5px 0;
+  color: #8a8a8a;
+  font-size: 10px;
+  line-height: 1.5;
+  animation: progress-in 0.22s ease both;
+}
+.progress-step.running {
+  color: #f1f1f1;
+}
+.progress-step.error {
+  color: #d9d9d9;
+}
+.progress-icon {
+  display: flex;
+  justify-content: center;
+  padding-top: 1px;
+}
+.progress-step.complete .progress-icon {
+  color: #9a9a9a;
+}
+.progress-text b {
+  font-weight: 500;
+}
+.progress-text small {
+  display: block;
+  margin-top: 1px;
+  color: #6f6f6f;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+.progress-time {
+  color: #6f6f6f;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@keyframes progress-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-step {
+    animation: none;
+  }
+}
