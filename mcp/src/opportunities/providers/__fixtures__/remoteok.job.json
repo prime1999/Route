@@ -1,0 +1,25 @@
+{
+  "_note": "SYNTHETIC fixture shaped like the provider's output. Not captured from the live site.",
+  "id": "remoteok:123",
+  "title": "Senior Backend Engineer",
+  "type": "job",
+  "organization": "Acme Labs",
+  "url": "https://remoteok.com/remote-jobs/remote-senior-backend-engineer-acme-labs-123",
+  "source": "remoteok",
+  "sourceUrl": "https://remoteok.com/remote-jobs/remote-senior-backend-engineer-acme-labs-123",
+  "location": "Worldwide",
+  "remote": true,
+  "description": "&lt;p&gt;Acme Labs is hiring a senior backend engineer to build our billing platform.&lt;/p&gt;&lt;h3&gt;Responsibilities&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Design and run payment services&lt;/li&gt;&lt;li&gt;Mentor two engineers&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Requirements&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;5+ years of Python&lt;/li&gt;&lt;li&gt;Experience with PostgreSQL&lt;/li&gt;&lt;li&gt;Comfortable working in English&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Benefits&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Home office budget&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;This role is US only. You must be located in the United States or Canada.&lt;/p&gt;",
+  "metadata": {
+    "tags": ["python", "backend", "postgres"],
+    "publishedAt": "2026-12-01T09:00:00Z",
+    "validThrough": "2027-01-15T00:00:00Z",
+    "employmentType": "FULL_TIME",
+    "salary": {
+      "@type": "MonetaryAmount",
+      "currency": "USD",
+      "value": { "@type": "QuantitativeValue", "minValue": 120000, "maxValue": 160000, "unitText": "YEAR" }
+    },
+    "applyUrl": "https://remoteok.com/l/123"
+  }
+}

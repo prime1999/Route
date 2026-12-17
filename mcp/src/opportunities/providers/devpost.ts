@@ -36,6 +36,8 @@ import { DEFAULT_PROVIDER_LIMIT } from "./types.js";
 import { fetchWithTimeout, readJsonBody, readTextBody } from "./http.js";
 
 import { UpstreamError } from "../error.js";
+import { classifyPage } from "../preparation/facts.js";
+import { extractDevpostFacts } from "./devpostFacts.js";
 
 /** Devpost's public hackathon discovery endpoint. */
 const DEVPOST_API_URL = "https://devpost.com/api/hackathons";
@@ -352,6 +354,7 @@ function extractPageText(html: string): string {
 function createSourceContent(
   page: RetrievedPage,
   opportunityTitle: string,
+  overviewUrl: string,
 ): PreparationSourceContent | null {
   const content = extractPageText(page.html);
 
@@ -363,6 +366,7 @@ function createSourceContent(
     title: page.title || `${opportunityTitle} — Source page`,
     content,
     url: page.url,
+    kind: classifyPage(page.url, overviewUrl),
   };
 }
 
@@ -1305,20 +1309,35 @@ export class DevpostProvider implements OpportunityProvider {
 
     // Keep every successful page as independent, source-backed content.
     const sourceContent: PreparationSourceContent[] = retrievedPages
-      .map((page) => createSourceContent(page, opportunity.title))
+      .map((page) => createSourceContent(page, opportunity.title, overviewUrl))
       .filter((entry): entry is PreparationSourceContent => entry !== null);
 
     // Extract structured facts across all retrieved pages.
     const preparation = mergePreparation(retrievedPages);
+    const retrievedAt = new Date().toISOString();
+
+    // Evidence-backed facts: each carries its source excerpt, confidence,
+    // status and when the pages were read. Unknown is a valid answer.
+    const facts = extractDevpostFacts({
+      pages: retrievedPages.map((page) => ({
+        url: page.url,
+        title: page.title,
+        text: extractPageText(page.html),
+      })),
+      overviewUrl,
+      eligibility: preparation.eligibility,
+      importantDates: preparation.importantDates,
+      retrievedAt,
+    });
 
     return {
       opportunity,
-      preparation,
+      preparation: { ...preparation, facts },
       ...(sourceContent.length > 0 ? { sourceContent } : {}),
       source: {
         provider: this.name,
         url: overviewUrl,
-        retrievedAt: new Date().toISOString(),
+        retrievedAt,
       },
     };
   }

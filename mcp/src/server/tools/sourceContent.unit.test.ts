@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  applySourceMode,
   capSourceContent,
+  capSources,
   resolveSourceBudget,
   type SourceBudget,
 } from "./sourceContent.js";
@@ -85,5 +87,67 @@ describe("resolveSourceBudget", () => {
         `value ${JSON.stringify(bad)}`,
       );
     }
+  });
+});
+
+describe("capSources", () => {
+  it("marks truncated pages and reports the original length", () => {
+    const { pages } = capSources([page(0, 5000), page(1, 100)], budget);
+
+    assert.equal(pages[0].truncated, true);
+    assert.equal(pages[0].originalLength, 5000);
+    assert.equal(pages[1].truncated, false);
+    assert.equal(pages[1].originalLength, 100);
+  });
+
+  it("lists pages dropped for budget instead of silently losing them", () => {
+    const input = Array.from({ length: 5 }, (_, i) => page(i, 1200));
+    const { pages, omitted } = capSources(input, budget);
+
+    assert.equal(pages.length, 4);
+    assert.deepEqual(omitted, [
+      { title: undefined, url: "https://example.com/4", originalLength: 1200 },
+    ]);
+  });
+});
+
+describe("applySourceMode", () => {
+  const prep = {
+    opportunity: { id: "x" },
+    sourceContent: [page(0, 30_000), page(1, 20_000)],
+    source: { provider: "devpost" },
+  };
+
+  it("none drops source text entirely", () => {
+    const out = applySourceMode(prep, "none", {});
+    assert.equal("sourceContent" in out, false);
+    assert.deepEqual(out.opportunity, { id: "x" });
+  });
+
+  it("excerpt returns short, marked excerpts", () => {
+    const out = applySourceMode(prep, "excerpt", {}) as any;
+    assert.equal(out.sourceContent[0].truncated, true);
+    assert.ok(out.sourceContent[0].content.length < 1300);
+  });
+
+  it("full returns complete page text when it fits the ceiling", () => {
+    const out = applySourceMode(prep, "full", {}) as any;
+    assert.equal(out.sourceContent[0].content.length, 30_000);
+    assert.equal(out.sourceContent[1].content.length, 20_000);
+    assert.equal(out.sourceContent[0].truncated, false);
+    assert.equal("omittedSources" in out, false);
+  });
+
+  it("full still enforces its ceiling and says what was left out", () => {
+    const out = applySourceMode(prep, "full", { ROUTE_PREPARE_FULL_SOURCE_CHARS: "35000" }) as any;
+    assert.equal(out.sourceContent[1].truncated, true);
+    assert.equal(out.sourceContent[1].originalLength, 20_000);
+  });
+
+  it("passes through a payload that has no source content", () => {
+    const bare = { opportunity: { id: "y" }, sourceContent: undefined };
+    const out = applySourceMode(bare, "full", {});
+    assert.equal("sourceContent" in out, false);
+    assert.deepEqual(out.opportunity, { id: "y" });
   });
 });

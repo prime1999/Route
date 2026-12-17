@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { z } from "zod";
 
-import { PreparationService } from "../../opportunities/services/preparationService.js";
+import { getPreparationService } from "../sharedServices.js";
 
 import { withUntrustedNotice } from "./untrustedNotice.js";
 
@@ -10,7 +10,7 @@ import { runTool } from "./toolErrors.js";
 
 import { requireHttpUrl, urlInput } from "./urlInput.js";
 
-import { capSourceContent } from "./sourceContent.js";
+import { applySourceMode, type SourceMode } from "./sourceContent.js";
 
 /**
  * Register the prepare_opportunity MCP tool.
@@ -63,7 +63,7 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
    * operation, while this file remains responsible only for
    * exposing that operation through MCP.
    */
-  const preparationService = new PreparationService();
+  const preparationService = getPreparationService();
 
   /**
    * Register the MCP tool.
@@ -77,7 +77,7 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
       title: "Prepare Opportunity",
 
       description:
-        "Retrieves and organizes the available source information, requirements, eligibility, dates, and submission context for a supported opportunity using its URL.",
+        "Retrieves and organizes the available source information, requirements, eligibility, dates, and submission context for a supported opportunity using its URL. The preparation.facts object holds evidence-backed facts (for example name, opening and closing dates with time zones, status, application link, compensation, eligibility, requirements and, for hackathons, prizes and judging criteria), each with its source excerpt, a confidence level, a status of extracted, conflicting or unknown, and when it was read. Treat unknown as unknown, never as permission. Raw page text is excerpted by default; pages that were cut report truncated and originalLength, and pages left out are listed in omittedSources. Set sourceContent to full to return complete page text.",
 
       inputSchema: z.object({
         /**
@@ -88,6 +88,15 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
          * the application service.
          */
         url: urlInput("The URL of the opportunity to prepare."),
+        sourceContent: z
+          .enum(["none", "excerpt", "full"])
+          .optional()
+          .describe(
+            "How much raw page text to return beside the structured data. " +
+              "'excerpt' (default) returns a short excerpt of each page and " +
+              "marks any page that was cut. 'full' returns each page's full " +
+              "text and can be long. 'none' returns structured data only.",
+          ),
       }),
     },
 
@@ -97,7 +106,7 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
      * The MCP SDK has already validated the input against the
      * Zod schema before this handler runs.
      */
-    async ({ url: rawUrl }) =>
+    async ({ url: rawUrl, sourceContent: sourceMode }) =>
       runTool("prepare_opportunity", async () => {
         const url = requireHttpUrl(rawUrl);
 
@@ -157,18 +166,14 @@ export function registerPrepareOpportunityTool(server: McpServer): void {
          * The connected AI agent is responsible for reasoning over this
          * context and turning it into user-specific guidance.
          */
-        const trimmed = {
-          ...preparation,
-          ...(preparation.sourceContent
-            ? { sourceContent: capSourceContent(preparation.sourceContent) }
-            : {}),
-        };
+        const mode: SourceMode = sourceMode ?? "excerpt";
+        const output = applySourceMode(preparation, mode);
 
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(withUntrustedNotice(trimmed)),
+              text: JSON.stringify(withUntrustedNotice(output)),
             },
           ],
         };

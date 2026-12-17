@@ -1,4 +1,5 @@
 import type { Opportunity } from "../types.js";
+import type { MaybeFact, SourcePageKind } from "./facts.js";
 
 /**
  * Represents an important date associated with an opportunity.
@@ -68,6 +69,8 @@ export interface PreparationSourceContent {
   title?: string;
   content: string;
   url: string;
+  /** The page's role, e.g. overview, rules, resources or update. */
+  kind?: SourcePageKind;
 }
 
 /**
@@ -101,6 +104,12 @@ export interface OpportunityPreparationContext {
     constraints?: PreparationConstraint[];
     categories?: PreparationCategory[];
     submission?: PreparationSubmission;
+    /**
+     * Evidence-backed facts read from the source pages. Each carries its
+     * evidence, confidence, status and when it was read. A fact Route could
+     * not establish is present with status "unknown" and a reason.
+     */
+    facts?: Record<string, MaybeFact<unknown>>;
   };
 
   sourceContent?: PreparationSourceContent[];

@@ -57,11 +57,58 @@ export const preparationSubmissionSchema = z.object({
  * The content is preserved as source material instead of being
  * summarized inside Route.
  */
+const sourcePageKindSchema = z.enum([
+  "overview",
+  "rules",
+  "resources",
+  "updates",
+  "update",
+  "dates",
+  "listing",
+  "api",
+  "other",
+]);
+
 export const preparationSourceContentSchema = z.object({
   title: z.string().optional(),
   content: z.string(),
   url: z.url(),
+  kind: sourcePageKindSchema.optional(),
 });
+
+/**
+ * Schema for evidence-backed facts (see facts.ts).
+ */
+const factEvidenceSchema = z.object({
+  url: z.url(),
+  page: sourcePageKindSchema,
+  excerpt: z.string(),
+  location: z.string().optional(),
+  field: z.string().optional(),
+});
+
+const confidenceSchema = z.enum(["high", "medium", "low"]);
+
+const extractedFactSchema = z.object({
+  status: z.enum(["extracted", "conflicting"]),
+  value: z.unknown(),
+  confidence: confidenceSchema,
+  evidence: z.array(factEvidenceSchema),
+  checkedAt: z.string(),
+  note: z.string().optional(),
+});
+
+const unknownFactSchema = z.object({
+  status: z.literal("unknown"),
+  value: z.null(),
+  reason: z.string(),
+  checkedAt: z.string(),
+});
+
+export const preparedFactsSchema = z.record(
+  z.string(),
+  z.union([extractedFactSchema, unknownFactSchema]),
+);
 
 /**
  * Schema describing where the preparation context came from.
@@ -107,6 +154,8 @@ export const opportunityPreparationContextSchema = z.object({
     categories: z.array(preparationCategorySchema).optional(),
 
     submission: preparationSubmissionSchema.optional(),
+
+    facts: preparedFactsSchema.optional(),
   }),
 
   sourceContent: z.array(preparationSourceContentSchema).optional(),

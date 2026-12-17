@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { OpportunityService } from "../../opportunities/services/opportunityService.js";
+import { getOpportunityService } from "../sharedServices.js";
 
 import { withUntrustedNotice } from "./untrustedNotice.js";
 
@@ -51,7 +51,7 @@ export function registerGetOpportunityTool(server: McpServer): void {
    * The service owns the application-level retrieval operation,
    * while this file remains responsible only for the MCP interface.
    */
-  const opportunityService = new OpportunityService();
+  const opportunityService = getOpportunityService();
 
   /**
    * Register the MCP tool.

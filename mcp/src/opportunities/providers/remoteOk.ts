@@ -17,6 +17,8 @@ import { UpstreamError } from "../error.js";
 import { TtlCache } from "./cache.js";
 
 import { buildFreshness } from "../freshness.js";
+import { htmlToText } from "../preparation/extraction/text.js";
+import { extractRemoteOkFacts } from "./remoteOkFacts.js";
 
 /**
  * Remote OK's public API endpoint.
@@ -534,12 +536,18 @@ export class RemoteOkProvider implements OpportunityProvider {
      *
      * Route does not rewrite or summarize this content.
      */
-    const sourceContent = opportunity.description
+    const retrievedAt = new Date().toISOString();
+
+    // The description may arrive as HTML. Facts quote this cleaned text, so
+    // it is what the source content shows too.
+    const description = htmlToText(opportunity.description ?? "");
+    const sourceContent = description
       ? [
           {
             title: opportunity.title,
-            content: opportunity.description,
+            content: description,
             url: opportunity.url,
+            kind: "listing" as const,
           },
         ]
       : undefined;
@@ -622,6 +630,12 @@ export class RemoteOkProvider implements OpportunityProvider {
          * opportunity.metadata.applyUrl.
          */
         submission: undefined,
+
+        /**
+         * Evidence-backed facts: each carries its evidence, confidence,
+         * status and when the listing was read. Unknown is a valid answer.
+         */
+        facts: extractRemoteOkFacts(opportunity, retrievedAt),
       },
 
       /**
@@ -637,7 +651,7 @@ export class RemoteOkProvider implements OpportunityProvider {
       source: {
         provider: this.name,
         url: opportunity.url,
-        retrievedAt: new Date().toISOString(),
+        retrievedAt,
       },
     };
   }

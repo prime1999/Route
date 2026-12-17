@@ -44,6 +44,14 @@ describe("advertised tool schemas", async () => {
     });
   }
 
+  it("prepare_opportunity exposes an optional sourceContent mode", () => {
+    const tool = tools.find((t) => t.name === "prepare_opportunity")!;
+    const props = tool.inputSchema.properties as Record<string, any>;
+
+    assert.deepEqual(props.sourceContent.enum, ["none", "excerpt", "full"]);
+    assert.ok(!(tool.inputSchema.required ?? []).includes("sourceContent"));
+  });
+
   it("url tools still require a url", () => {
     for (const name of ["get_opportunity", "save_opportunity", "prepare_opportunity"]) {
       const tool = tools.find((t) => t.name === name)!;

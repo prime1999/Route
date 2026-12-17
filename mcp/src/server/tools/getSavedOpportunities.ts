@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { OpportunityService } from "../../opportunities/services/opportunityService.js";
+import { getOpportunityService } from "../sharedServices.js";
 
 import { runTool } from "./toolErrors.js";
 
@@ -9,7 +9,7 @@ import { runTool } from "./toolErrors.js";
  * Register the tool for retrieving opportunities saved by an agent.
  */
 export function registerGetSavedOpportunitiesTool(server: McpServer): void {
-  const opportunityService = new OpportunityService();
+  const opportunityService = getOpportunityService();
 
   server.tool(
     "get_saved_opportunities",

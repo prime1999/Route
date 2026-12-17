@@ -17,6 +17,8 @@ import { UpstreamError } from "../error.js";
 import { TtlCache, type CacheResult } from "./cache.js";
 
 import { buildFreshness } from "../freshness.js";
+import { htmlToText } from "../preparation/extraction/text.js";
+import { extractGrantsGovFacts } from "./grantsGovFacts.js";
 
 /**
  * Grants.gov's public REST API.
@@ -131,6 +133,15 @@ function asString(value: unknown): string | undefined {
   const trimmed = value.trim();
 
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Prefix an amount with a dollar sign unless it already has one, so a
+ * formatted value such as "$500,000" does not become "$$500,000".
+ */
+function withDollar(amount: string): string {
+  const trimmed = amount.trim();
+  return trimmed.startsWith("$") ? trimmed : `$${trimmed}`;
 }
 
 /**
@@ -467,11 +478,11 @@ export class GrantsGovProvider implements OpportunityProvider {
     const floor = text("awardFloor");
 
     if (ceiling) {
-      constraints.push({ title: "Award ceiling", description: `$${ceiling}` });
+      constraints.push({ title: "Award ceiling", description: withDollar(ceiling) });
     }
 
     if (floor) {
-      constraints.push({ title: "Award floor", description: `$${floor}` });
+      constraints.push({ title: "Award floor", description: withDollar(floor) });
     }
 
     if (typeof metadata.costSharing === "boolean") {
@@ -485,6 +496,9 @@ export class GrantsGovProvider implements OpportunityProvider {
 
     const categories = list("fundingCategories").map((name) => ({ name }));
 
+    const retrievedAt = new Date().toISOString();
+    const description = htmlToText(opportunity.description ?? "");
+
     return {
       opportunity,
       preparation: {
@@ -493,20 +507,22 @@ export class GrantsGovProvider implements OpportunityProvider {
         constraints: constraints.length > 0 ? constraints : undefined,
         categories: categories.length > 0 ? categories : undefined,
         submission: { submissionUrl: opportunity.url },
+        facts: extractGrantsGovFacts(opportunity, retrievedAt),
       },
-      sourceContent: opportunity.description
+      sourceContent: description
         ? [
             {
               title: opportunity.title,
-              content: opportunity.description,
+              content: description,
               url: opportunity.url,
+              kind: "api" as const,
             },
           ]
         : undefined,
       source: {
         provider: this.name,
         url: opportunity.url,
-        retrievedAt: new Date().toISOString(),
+        retrievedAt,
       },
     };
   }

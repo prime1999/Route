@@ -1,0 +1,25 @@
+Codegeist 2026: Build with context. Ship with Confidence (the “Hackathon”) Official Rules
+NO PURCHASE OR PAYMENT NECESSARY TO ENTER OR WIN. A PURCHASE OR PAYMENT WILL NOT INCREASE YOUR CHANCES OF WINNING. 
+1. Dates and Timing
+Registration Period: Tuesday, October 27, 2026 (9:00 am Pacific Time) – Tuesday, December 22, 2026 (12:00 pm Pacific Time) (“Registration Period”). 
+Submission Period: Tuesday, October 27, 2026 (9:00 am Pacific Time) – Tuesday, December 22, 2026 (12:00 pm Pacific Time) (“Submission Period”).
+Judging Period: Tuesday, January 5, 2027 (1:00 pm Pacific Time) – Wednesday, February 3, 2027 (5:00 pm Pacific Time) (“Judging Period”).
+Winners Announced: On or around Monday, February 15, 2027 (9:00 am Pacific Time).
+2. Sponsor and Administrator
+Sponsor: Atlassian Pty Ltd - Level 6, 341 George Street, Sydney, NSW, 2000, Australia 
+Administrator: Devpost, Inc. (“Devpost”), 222 Broadway, Floor 19, New York, NY 10038
+3. Eligibility
+The Hackathon IS open to: 
+Individuals who are at least the age of majority where they reside as of the time of entry (“Eligible Individuals”);
+Teams of Eligible Individuals (“Teams”); and
+Organizations (including corporations, not-for-profit corporations and other nonprofit organizations, limited liability companies, partnerships, and other legal entities) that exist and have been organized or incorporated at the time of entry.
+(the above are collectively, “Entrants”)
+The Hackathon IS NOT open to: 
+Individuals who are residents of, or Organizations domiciled in, a country, state, province or territory where the laws of the United States or local law prohibits participating or receiving a prize in the Hackathon (including, but not limited to, Brazil, Quebec, Russia, Belarus, Crimea, Cuba, Iran, North Korea, Syria, Sudan, Myanmar and any other country designated by the United States Treasury's Office of Foreign Assets Control) 
+Individuals or Organizations on the U.S. Commerce Department’s Denied Persons, Entity, or Unverified Lists or the U.S. Treasury Department’s list of Specially Designated Nationals and Consolidated Sanctions list
+6. Judges & Criteria
+Eligible Submissions will be evaluated by a panel of judges selected by the Sponsor (the “Judges”). 
+Stage One
+The first stage will determine via pass/fail whether the ideas meet a baseline level of viability, in that the Project reasonably fits the theme and reasonably applies the required APIs/SDKs featured in the Hackathon.
+Stage Two
+All Submissions that pass Stage One will be evaluated in Stage Two based on the following equally weighted criteria (the “Judging Criteria”) and according to the sole and absolute discretion of the Judges:

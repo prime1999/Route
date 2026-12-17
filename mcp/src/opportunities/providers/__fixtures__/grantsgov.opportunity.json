@@ -1,0 +1,30 @@
+{
+  "_note": "SYNTHETIC fixture shaped like the provider's output. Not captured from the live site.",
+  "id": "grantsgov:355000",
+  "title": "Community Solar Pilot Program",
+  "type": "grant",
+  "organization": "Department of Energy",
+  "url": "https://www.grants.gov/search-results-detail/355000",
+  "source": "grantsgov",
+  "sourceUrl": "https://www.grants.gov/search-results-detail/355000",
+  "location": "United States",
+  "remote": false,
+  "description": "<p>This program funds <b>community solar</b> pilots in rural areas.</p>",
+  "deadline": "2027-01-30",
+  "metadata": {
+    "status": "posted",
+    "openDate": "2026-11-01",
+    "postedDate": "2026-10-28",
+    "awardCeiling": "$500,000",
+    "awardFloor": "$100,000",
+    "costSharing": false,
+    "applicantTypes": [
+      "State governments",
+      "Nonprofits having a 501(c)(3) status with the IRS, other than institutions of higher education"
+    ],
+    "fundingInstruments": ["Grant"],
+    "fundingCategories": ["Energy"],
+    "contactName": "Jane Doe",
+    "contactEmail": "jane.doe@example.gov"
+  }
+}
